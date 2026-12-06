@@ -265,12 +265,12 @@ await btn(/Settings|Ajustes/).click(); await btn(/Field of view|Campo de visión
 
 // ---------- quality, resume, tab hide ----------
 await ev(() => { const S = window.SIGNAL; S.save.quality = 'low'; S.persist(); });
-await boot('?x=1'); st = await ev(() => { const S = window.SIGNAL; return { level: S.game.quality.level, composer: S.game.quality.composer, fov: S.save.fov, rm: S.save.reduceMotion, sh: S.game.renderer.shadowMap.enabled || S.game.sky.sun.castShadow }; });
-assert(st.level === 'low' && !st.composer, 'low quality persists and renders direct'); assert(!st.sh, 'no shadows on low'); assert(st.fov === 77 && st.rm === true, 'comfort settings persisted'); await snap('quality-low');
+await boot('?x=1'); st = await ev(() => { const S = window.SIGNAL; return { level: S.game.quality.level, composer: S.game.quality.composer, fov: S.save.fov, rm: S.save.reduceMotion, sh: S.game.renderer.shadowMap.enabled || S.game.sky.sun.castShadow, oct: S.game.sky.mat.uniforms.octaves.value }; });
+assert(st.level === 'low' && !st.composer, 'low quality persists and renders direct'); assert(!st.sh && st.oct === 3, `no shadows and light clouds on low (octaves ${st.oct})`); assert(st.fov === 77 && st.rm === true, 'comfort settings persisted'); await snap('quality-low');
 await ev(() => { const S = window.SIGNAL; S.save.quality = 'high'; S.game.applySettings(); S.persist(); }); await frame(); await frame();
 assert(await ev(() => window.SIGNAL.game.quality.composer) === true, 'quality switches back to the composer live');
-st = await ev(() => { const g = window.SIGNAL.game; let casters = 0; g.tower.group.traverse((o) => { if (o.castShadow) casters++; }); return { on: g.renderer.shadowMap.enabled, sun: g.sky.sun.castShadow, size: g.sky.sun.shadow.mapSize.x, casters }; });
-assert(st.on && st.sun && st.size === 2048 && st.casters > 5, `high quality turns sun shadows on (${JSON.stringify(st)})`);
+st = await ev(() => { const g = window.SIGNAL.game; let casters = 0; g.tower.group.traverse((o) => { if (o.castShadow) casters++; }); return { on: g.renderer.shadowMap.enabled, sun: g.sky.sun.castShadow, size: g.sky.sun.shadow.mapSize.x, casters, oct: g.sky.mat.uniforms.octaves.value }; });
+assert(st.on && st.sun && st.size === 2048 && st.casters > 5 && st.oct === 5, `high quality turns sun shadows on (${JSON.stringify(st)})`);
 await startJob('pinegrove', { id: 'standing:pinegrove:maintenance', kind: 'maintenance', towerId: 'pinegrove', daily: false, reward: 90, xp: 30 }, ['harness', 'tools']);
 st = await ev(() => window.SIGNAL.climber.comfort); assert(st.fov === 77 && st.motion < 1, 'climber uses the comfort settings');
 await onto(30); st = await ev(() => window.SIGNAL.save.checkpoint); assert(st && st.platform === 0 && st.contract?.kind === 'maintenance', 'checkpoint keeps the contract');

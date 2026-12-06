@@ -111,8 +111,9 @@ class Game {
     this.menuCam.aspect = w / h; this.menuCam.updateProjectionMatrix();
     if (this.climber) { this.climber.camera.aspect = w / h; this.climber.camera.updateProjectionMatrix(); }
   }
-  /** Sun shadows from the quality preset; materials recompile when shadows turn on or off. */
+  /** Sun shadows and cloud detail from the quality preset; materials recompile when shadows turn on or off. */
   applyShadows() {
+    this.sky.setOctaves(this.quality.skyOctaves);
     const on = this.quality.shadows > 0; const changed = this.renderer.shadowMap.enabled !== on;
     this.renderer.shadowMap.enabled = on; this.sky.setShadows(this.quality.shadows);
     if (changed) this.scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true; });
