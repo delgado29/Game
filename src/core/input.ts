@@ -9,6 +9,8 @@ export class Input {
   move = { x: 0, y: 0 };            // -1..1 from keys or joystick
   touchMove = { x: 0, y: 0 };
   pointerLocked = false;
+  /** Tests switch this off: headless browsers refuse pointer lock, and the refusal pauses the game at an unpredictable moment. */
+  lockEnabled = true;
   isTouch = false;
   readonly canvas: HTMLCanvasElement;
   private keys = new Set<string>();
@@ -28,7 +30,7 @@ export class Input {
     document.addEventListener('pointerlockerror', () => { this.pointerLocked = false; this.onLockChange?.(false); });
   }
   lockChanged(fn: (locked: boolean) => void) { this.onLockChange = fn; }
-  requestLock() { if (this.isTouch) return; try { const p = this.canvas.requestPointerLock({ unadjustedMovement: true } as never) as unknown; if (p && typeof (p as Promise<void>).catch === 'function') (p as Promise<void>).catch(() => { try { this.canvas.requestPointerLock(); } catch { /* */ } }); } catch { try { this.canvas.requestPointerLock(); } catch { /* */ } } }
+  requestLock() { if (this.isTouch || !this.lockEnabled) return; try { const p = this.canvas.requestPointerLock({ unadjustedMovement: true } as never) as unknown; if (p && typeof (p as Promise<void>).catch === 'function') (p as Promise<void>).catch(() => { try { this.canvas.requestPointerLock(); } catch { /* */ } }); } catch { try { this.canvas.requestPointerLock(); } catch { /* */ } } }
   releaseLock() { if (document.pointerLockElement) document.exitPointerLock(); }
 
   press(a: Action) { if (!this.held.has(a)) { this.held.add(a); this.pressed.add(a); } }

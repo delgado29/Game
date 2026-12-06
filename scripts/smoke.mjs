@@ -43,11 +43,11 @@ const assert = (c, m) => { if (!c) { errors.push('assert: ' + m); console.log('F
 const frame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
 let shot = 0; const snap = async (n) => { await frame(); await frame(); await page.screenshot({ path: join(outDir, `${String(++shot).padStart(2, '0')}-${n}.png`) }); lap('shot ' + n); };
 const sim = (s) => ev((s) => window.SIGNAL.sim(s), s);
-const boot = async (query = `?q=${Q}`) => { await page.goto(base + '/' + query); await page.waitForFunction(() => window.SIGNAL && window.SIGNAL.game); await frame(); };
+const boot = async (query = `?q=${Q}`) => { await page.goto(base + '/' + query); await page.waitForFunction(() => window.SIGNAL && window.SIGNAL.game); await ev(() => window.SIGNAL.noLock()); await frame(); };
 const tap = (a) => ev((a) => { const S = window.SIGNAL; S.press(a); S.sim(0.04); S.release(a); S.sim(0.04); }, a);
 const hold = (a, s) => ev(([a, s]) => { const S = window.SIGNAL; S.press(a); S.sim(s); S.release(a); S.sim(0.05); }, [a, s]);
-/** Starting a climb asks for pointer lock, which fails headless and pauses the game: undo that. */
-const unpause = async () => { await page.waitForTimeout(350); await ev(() => { const S = window.SIGNAL; S.game.paused = false; S.screen('none'); }); };
+/** Pointer lock is off for the test (see boot), so nothing pauses the game behind our back; this only clears a menu left open. */
+const unpause = async () => { await ev(() => { const S = window.SIGNAL; if (S.game.mode === 'climb') { S.game.paused = false; S.screen('none'); } }); };
 const startJob = async (id, contract = null, loadout = null) => { await ev(([id, contract, loadout]) => { const S = window.SIGNAL; if (loadout) S.save.loadout = loadout; S.start(id, contract); }, [id, contract, loadout]); await unpause(); await ev(() => window.SIGNAL.calm()); };
 const state = () => ev(() => { const S = window.SIGNAL, c = S.climber; return { mode: S.game.mode, state: c.state, y: c.pos.y, falls: c.falls, anchor: c.anchor, msg: c.message, prompt: c.prompt, repaired: c.repaired, prot: c.protection, stamina: c.stamina, lp: c.lastPlatform }; });
 /** Hand-over-hand until the feet reach y (up or down), clipping as the lanyard runs out. */

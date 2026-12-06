@@ -343,4 +343,6 @@ const game = new Game();
   /** Deterministic probes: no wind, no gusts, no storm. */
   calm: () => { game.weather.setTarget({ cloud: 0.3, rain: 0, wind: 0, storm: 0 }, 1); game.weather.calm(); },
   jobName,
+  /** Never ask for pointer lock (headless tests). */
+  noLock: () => { game.input.lockEnabled = false; },
 };
