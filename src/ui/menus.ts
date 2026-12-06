@@ -1,4 +1,4 @@
-import { GEAR, PACK_LV, gearById, gearKg, gearLevel, packCapacity, packWeight, upgradeCost, type Gear } from '../game/gear';
+import { GEAR, PACK_LV, buyGear, gearById, gearKg, gearLevel, isOwned, packCapacity, packWeight, stock, upgradeCost, type Gear } from '../game/gear';
 import { TOWERS, towerById } from '../game/towers';
 import { MEDALS, RANKS, foundOn, hasMedal, milestones, rankName, rankOf, rankProgress, type LedgerLine, type MedalId } from '../game/career';
 import { KINDS, contractDone, contractsFor, dailyContracts, type Contract } from '../game/contracts';
@@ -175,9 +175,9 @@ export class Menus {
   bayInfos(): BayItemInfo[] {
     const rank = rankOf();
     return GEAR.map((g) => {
-      const owned = save.owned.includes(g.id);
-      if (g.fixed || (owned && save.loadout.includes(g.id))) return { id: g.id, state: 'pack' as const };
-      if (owned) return { id: g.id, state: 'shelf' as const };
+      const owned = isOwned(g.id); const tag = g.consumable && owned ? `×${stock(g.id)}` : undefined;
+      if (g.fixed || (owned && save.loadout.includes(g.id))) return { id: g.id, state: 'pack' as const, tag };
+      if (owned) return { id: g.id, state: 'shelf' as const, tag };
       if ((g.rank ?? 0) > rank) return { id: g.id, state: 'locked' as const };
       return { id: g.id, state: 'shop' as const, tag: `${g.price} ¢` };
     });
@@ -186,7 +186,7 @@ export class Menus {
   bayClick(id: string | null) {
     this.bayPick = id;
     const g = id && id !== 'pack' ? gearById(id) : null;
-    if (g && !g.fixed && save.owned.includes(g.id)) { this.toggleGear(g, true, save.loadout.includes(g.id), false); return; }
+    if (g && !g.fixed && isOwned(g.id)) { this.toggleGear(g, true, save.loadout.includes(g.id), false); return; }
     this.render();
   }
 
@@ -213,7 +213,7 @@ export class Menus {
       if (cost !== null) side.appendChild(this.upgradeBtn('pack', cost, `${PACK_LV[pl]} kg`));
       return;
     }
-    const g = gearById(id); const owned = save.owned.includes(id), on = g.fixed || save.loadout.includes(id); const locked = !owned && (g.rank ?? 0) > rankOf();
+    const g = gearById(id); const owned = isOwned(id), on = g.fixed || save.loadout.includes(id); const locked = !owned && (g.rank ?? 0) > rankOf();
     const lv = gearLevel(id); const req = this.requires().includes(id);
     side.appendChild(h(`<div><h3>${pick(g.en, g.es)}${g.lv && owned ? ` <i class="lv">${roman[lv - 1]}</i>` : ''} <span class="mono">${gearKg(id)} kg</span></h3>${req ? `<p class="warn small">${t('required')}</p>` : ''}
       <p class="sub">${pick(g.descEn, g.descEs)}${g.lv && owned && !g.kgLv ? ` <b>${pick(g.lv[lv - 1].en, g.lv[lv - 1].es)}.</b>` : ''}</p></div>`));
@@ -221,6 +221,10 @@ export class Menus {
     else if (locked) side.appendChild(h(`<p class="dim">🔒 ${pick('Requires rank', 'Requiere rango')}: ${pick(RANKS[g.rank!].en, RANKS[g.rank!].es)}</p>`));
     else if (!owned) { const b = this.btn(`${t('buy')} · ${g.price} ¢`, () => this.toggleGear(g, false, false, false), 'primary'); if (save.credits < g.price) b.setAttribute('disabled', ''); side.appendChild(b); }
     else side.appendChild(this.btn(on ? pick('Leave in the van', 'Dejar en la furgoneta') : pick('Put in the pack', 'Meter en la mochila'), () => this.toggleGear(g, true, on, false), on ? '' : 'primary'));
+    if (g.consumable && !locked) {
+      side.appendChild(h(`<p class="dim small">${pick('In stock', 'En la furgoneta')}: <b>×${stock(id)}</b></p>`));
+      if (owned) { const b = this.btn(`${pick('Buy one more', 'Comprar otro')} · ${g.price} ¢`, () => { if (buyGear(id)) { persist(); this.render(); } }, 'small'); if (save.credits < g.price) b.setAttribute('disabled', ''); side.appendChild(b); }
+    }
     const cost = owned ? upgradeCost(id) : null;
     if (cost !== null && g.lv) side.appendChild(this.upgradeBtn(id, cost, pick(g.lv[lv].en, g.lv[lv].es)));
   }
@@ -239,9 +243,9 @@ export class Menus {
     if (packCost !== null) pk.appendChild(this.upgradeBtn('pack', packCost, `${PACK_LV[pl]} kg`));
     g.appendChild(pk);
     for (const gear of GEAR) {
-      const owned = save.owned.includes(gear.id), on = save.loadout.includes(gear.id), req = requires.includes(gear.id); const locked = !owned && (gear.rank ?? 0) > rank;
+      const owned = isOwned(gear.id), on = save.loadout.includes(gear.id), req = requires.includes(gear.id); const locked = !owned && (gear.rank ?? 0) > rank;
       const lv = gearLevel(gear.id); const lvText = gear.lv && !gear.kgLv ? pick(gear.lv[lv - 1].en, gear.lv[lv - 1].es) : ''; // weight upgrades already show in the kg figure
-      const state = gear.fixed ? t('equipped') : locked ? `🔒 ${pick(RANKS[gear.rank!].en, RANKS[gear.rank!].es)}` : owned ? (on ? t('equipped') : t('owned')) : `${t('buy')} · ${gear.price} ¢`;
+      const state = gear.fixed ? t('equipped') : locked ? `🔒 ${pick(RANKS[gear.rank!].en, RANKS[gear.rank!].es)}` : owned ? `${on ? t('equipped') : t('owned')}${gear.consumable ? ` · ×${stock(gear.id)}` : ''}` : `${t('buy')} · ${gear.price} ¢`;
       const card = h(`<div class="card ${on ? 'on' : ''} ${locked ? 'locked' : ''} ${gear.fixed ? 'fixed' : ''}" data-gear="${gear.id}">${req ? `<div class="req">${t('required')}</div>` : ''}
         <div class="name"><span>${pick(gear.en, gear.es)}${gear.lv && owned ? ` <i class="lv">${roman[lv - 1]}</i>` : ''}</span><span class="kg">${gearKg(gear.id)} kg</span></div>
         <div class="desc">${pick(gear.descEn, gear.descEs)}${lvText && owned ? ` <b>${lvText}.</b>` : ''}</div><div class="state">${state}</div></div>`);
@@ -258,7 +262,7 @@ export class Menus {
   }
   private toggleGear(gear: Gear, owned: boolean, on: boolean, locked: boolean) {
     if (gear.fixed || locked) return;
-    if (!owned) { if (save.credits < gear.price) return; save.credits -= gear.price; save.owned.push(gear.id); save.loadout.push(gear.id); }
+    if (!owned) { if (!buyGear(gear.id)) return; if (!save.loadout.includes(gear.id)) save.loadout.push(gear.id); }
     else if (on) save.loadout = save.loadout.filter((x) => x !== gear.id); else save.loadout.push(gear.id);
     persist(); this.render();
   }

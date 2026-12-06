@@ -54,9 +54,9 @@ export class Audio {
   setEnabled(on: boolean) { this.enabled = on; if (this.master) this.master.gain.setTargetAtTime(on ? 0.8 : 0, this.ctx!.currentTime, 0.1); }
 
   /** Per-frame ambience. wind 0..1 (speed), gust 0..1, alt metres, rain 0..1. */
-  ambience(dt: number, wind: number, gust: number, alt: number, rain: number, hum: number, buzz: number, staticLevel: number) {
+  ambience(dt: number, wind: number, gust: number, alt: number, rain: number, hum: number, buzz: number, staticLevel: number, rush = 0) {
     if (!this.ctx) return; const c = this.ctx; const now = c.currentTime; this.t += dt;
-    const w = clamp(wind * 0.8 + gust * 0.6, 0, 1.3); const h = clamp(alt / 200, 0, 1);
+    const w = clamp(wind * 0.8 + gust * 0.6 + rush * 1.2, 0, 1.6); const h = clamp(alt / 200, 0, 1);
     this.windGain.gain.setTargetAtTime(0.05 + w * 0.35 + h * 0.08, now, 0.3);
     this.windFilt.frequency.setTargetAtTime(200 + w * 500 + Math.sin(this.t * 0.7) * 80 + gust * 300, now, 0.2);
     this.windHi.gain.setTargetAtTime(Math.max(0, w - 0.35) * 0.12 + gust * 0.08, now, 0.2);
@@ -102,6 +102,8 @@ export class Audio {
   pull(weight: number) { this.burst(0.05 + weight * 0.06, 0.03, 0.22 + weight * 0.15, 700 - weight * 250, 'bandpass', 0.9); }
   /** Rising whoosh when a gust arrives. */
   gustWhoosh() { if (!this.ctx) return; const c = this.ctx; const s = c.createBufferSource(); s.buffer = this.white; const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.2; f.frequency.setValueAtTime(300, c.currentTime); f.frequency.exponentialRampToValueAtTime(1400, c.currentTime + 0.9); const g = c.createGain(); g.gain.setValueAtTime(0.0001, c.currentTime); g.gain.linearRampToValueAtTime(0.22, c.currentTime + 0.7); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 2.4); s.connect(f).connect(g).connect(this.master); s.start(); s.stop(c.currentTime + 2.5); }
+  /** Canopy snapping open: a fabric crack and a rush that fades. */
+  chuteOpen() { this.burst(0.5, 0.005, 0.25, 900, 'bandpass', 0.8); setTimeout(() => this.burst(0.35, 0.05, 0.7, 400, 'lowpass'), 120); setTimeout(() => this.burst(0.15, 0.02, 0.3, 1600, 'bandpass', 2), 380); }
   /** Lanyard going taut. */
   ropeCreak() { this.tone('sawtooth', 160, 90, 0.06, 0.02, 0.3); this.burst(0.12, 0.005, 0.12, 900, 'bandpass', 3); }
   powerUp() { this.tone('sine', 60, 220, 0.3, 1.2, 1.5); this.tone('triangle', 220, 440, 0.15, 1.5, 1.5); setTimeout(() => this.burst(0.15, 0.01, 0.6, 3000, 'highpass'), 1200); }

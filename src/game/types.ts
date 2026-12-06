@@ -1,6 +1,6 @@
 import type { WeatherPhase } from '../world/weather';
 
-export interface RadioLine { at: 'start' | 'alt' | 'descentAlt' | 'repaired' | 'clipped' | 'firstPlatform' | 'cut' | 'strange' | 'stepOnTop' | 'landed' | 'ice' | 'clouds'; value?: number; en: string; es: string; who?: 'dispatch' | 'you' | 'unknown'; }
+export interface RadioLine { at: 'start' | 'alt' | 'descentAlt' | 'repaired' | 'clipped' | 'firstPlatform' | 'cut' | 'strange' | 'stepOnTop' | 'landed' | 'ice' | 'clouds' | 'jump' | 'chuteLand'; value?: number; en: string; es: string; who?: 'dispatch' | 'you' | 'unknown'; }
 
 export interface TowerSpec {
   id: string; name: string; en: string; es: string; height: number; baseWidth: number; topWidth: number;

@@ -15,20 +15,25 @@ import { Birds, makeVan, type Van } from './world/props';
 import { VanBay } from './world/vanGear';
 import { Climber, type ClimbEvent } from './climb/climber';
 import { TOWERS, towerById } from './game/towers';
-import { GEAR, buildPerks, gearById } from './game/gear';
+import { GEAR, buildPerks, gearById, stock } from './game/gear';
 import { B } from './game/balance';
 import { Radio } from './game/story';
 import { Tutorial } from './game/tutorial';
 import { Ledger, MEDALS, foundOn, gearAtRank, rankName, rankOf, type MedalId } from './game/career';
 import { KINDS, applyContract, contractDone, contractSteps, dailyContracts, markDone, setDay, type Contract } from './game/contracts';
 import { matchGoal, type PhotoCtx } from './game/photos';
-import type { TowerSpec } from './game/types';
+import type { RadioLine, TowerSpec } from './game/types';
 import { Hud } from './ui/hud';
 import { Touch } from './ui/touch';
 import { Menus, jobName, type Job, type Screen } from './ui/menus';
 
 const VAN_POS = new THREE.Vector3(7, 0, 13);
 const VAN_YAW = Math.PI + 0.35;
+/** Dispatch reacts to a jump on any job. */
+const JUMP_LINES: RadioLine[] = [
+  { at: 'jump', who: 'dispatch', en: 'Did you just— okay. Okay. Pull early, unit four.', es: '¿Acabas de...? Vale. Vale. Abre pronto, unidad cuatro.' },
+  { at: 'chuteLand', who: 'dispatch', en: 'I saw that from the camera on the mast. The van is where you left it.', es: 'Lo vi desde la cámara del mástil. La furgoneta está donde la dejaste.' },
+];
 const FRAGMENT_IDS = TOWERS.flatMap((tw) => tw.collectibles.filter((c) => c.kind === 'fragment').map((c) => c.id));
 
 /** State of the climb in progress. */
@@ -114,7 +119,8 @@ class Game {
   loadTower(spec: TowerSpec) {
     if (this.tower) this.scene.remove(this.tower.group); if (this.climber) this.climber.dispose();
     this.spec = spec; this.tower = new Tower(spec); this.scene.add(this.tower.group);
-    this.climber = new Climber(this.scene, this.tower, this.weather, this.input, VAN_POS, VAN_YAW); this.climber.on((e, d) => this.onClimb(e, d)); this.climber.reset();
+    this.climber = new Climber(this.scene, this.tower, this.weather, this.input, VAN_POS, VAN_YAW); this.climber.on((e, d) => this.onClimb(e, d));
+    this.climber.groundAt = this.terrain.heightAt; this.climber.treeAt = (x, z) => this.terrain.treeAt(x, z); this.climber.reset();
     this.weather.setScript(spec.weather); this.sky.sunElev = spec.sunElev; this.sky.sunAzimuth = spec.sunAzimuth;
     if (save.completed[spec.id]) this.tower.setRepaired();
     this.birds.center.set(30, spec.height * 0.45, -70); this.resize();
@@ -142,7 +148,7 @@ class Game {
       });
       run.inspectTotal = idx.length;
     }
-    this.radio.reset(spec.story); this.tutorial.stop();
+    this.radio.reset([...spec.story, ...JUMP_LINES]); this.tutorial.stop();
     if (resume) {
       const pi = Math.min(resume.platform, T.platforms.length - 1); const py = T.platforms[pi].y;
       c.restoreAt(pi, resume);
@@ -277,6 +283,11 @@ class Game {
       case 'landed': this.radio.fire('landed'); break;
       case 'enterVan': this.endClimb(true); break;
       case 'openVan': this.openBay(); break;
+      case 'jump':
+        save.stats.jumps++;
+        if (d === 'reserve') { save.consumables.chute = Math.max(0, stock('chute') - 1); if (!stock('chute')) save.loadout = save.loadout.filter((x) => x !== 'chute'); }
+        c.perks.chute = buildPerks(save.loadout).chute; persist(); this.radio.fire('jump'); break;
+      case 'touchdown': { const td = d as { landing: string }; if (td.landing === 'clean') save.stats.cleanLandings++; persist(); this.radio.fire('chuteLand'); break; }
       case 'photo': this.photoRequested = true; break;
       default: break;
     }
@@ -357,7 +368,8 @@ class Game {
       this.radio.update(dt);
       if (c.state === 'dead' && !this.deadShown && c.deadT > 1.4) { this.deadShown = true; this.menus.show('dead'); this.input.releaseLock(); }
       const limit = this.run?.job.contract?.timeLimit; const left = limit !== undefined ? limit - c.elapsed : 0;
-      this.hud.update(dt, c, this.weather, this.objective(), this.tutorial.update(dt, c, this.input), limit !== undefined ? `${left < 0 ? '+' : ''}${fmtTime(Math.abs(left))}` : '', left < 0);
+      const airHint = c.airborne && save.stats.jumps <= 2 ? (c.state === 'freefall' ? t('tutJump') : t(this.input.isTouch ? 'tutSteerT' : 'tutSteerK')) : '';
+      this.hud.update(dt, c, this.weather, this.objective(), airHint || this.tutorial.update(dt, c, this.input), limit !== undefined ? `${left < 0 ? '+' : ''}${fmtTime(Math.abs(left))}` : '', left < 0);
       this.fadeT = damp(this.fadeT, 0, 2, dt); this.hud.fade(c.state === 'dead' ? clamp(c.deadT / 1.2, 0, 0.85) : this.fadeT);
       cam = c.camera;
     } else if (this.mode === 'climb') cam = c.camera;
@@ -374,7 +386,7 @@ class Game {
     }
     const nearTx = climbing && c.repaired && c.pos.distanceTo(this.tower.transmitter) < 6 ? 1 : 0;
     let buzz = 0; if (climbing) for (let i = 0; i < this.tower.electrical.length; i++) buzz = Math.max(buzz, this.tower.arcPhase(i) * clamp(1 - Math.abs(c.chest - this.tower.electrical[i].y) / 6, 0, 1));
-    audio.ambience(dt, this.weather.cur.wind, this.weather.gust, climbing ? c.altitude : 2, this.weather.cur.rain, nearTx, buzz, this.weather.radioDead > 0 && this.radio.staticOn ? 1 : 0);
+    audio.ambience(dt, this.weather.cur.wind, this.weather.gust, climbing ? c.altitude : 2, this.weather.cur.rain, nearTx, buzz, this.weather.radioDead > 0 && this.radio.staticOn ? 1 : 0, climbing && c.airborne ? clamp(c.air.length() / 40, 0, 1) : 0);
     return cam;
   }
 }

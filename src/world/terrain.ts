@@ -8,6 +8,8 @@ export const TOWN_R = 260;
 export class Terrain {
   group = new THREE.Group();
   heightAt: (x: number, z: number) => number;
+  /** Tree crowns on a 6 m grid: x, z, radius. Used to tell a meadow landing from a tree landing. */
+  private treeGrid = new Map<number, number[]>();
   windows!: THREE.InstancedMesh; private windowN = 0; private windowOrder: number[] = [];
   private streetLights: THREE.InstancedMesh | null = null;
   lit = 0; // fraction of the town that is lit
@@ -54,6 +56,7 @@ export class Terrain {
       if (Math.hypot(x, z) < 26 || Math.hypot(x - TOWN.x, z - TOWN.z) < TOWN_R + 20 || y > 150 || noise.n2(x * 0.004, z * 0.004) < 0.42) continue;
       const road = Math.abs(x - TOWN.x * smoothstep(0, -700, z) + 20 * Math.sin(z * 0.01)); if (road < 9 && z < 10 && z > TOWN.z) continue;
       const sc = 0.7 + r.next() * 0.9; p.set(x, y - 0.3, z); q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r.next() * 6.28); s.set(sc, sc * (0.9 + r.next() * 0.5), sc);
+      { const key = Math.floor(x / 6) * 4096 + Math.floor(z / 6); let cell = this.treeGrid.get(key); if (!cell) this.treeGrid.set(key, (cell = [])); cell.push(x, z, 2.2 * sc); }
       m.compose(p, q, s); trees.setMatrixAt(n, m); trunks.setMatrixAt(n, m); tint.setHSL(0.32 + r.next() * 0.06, 0.35 + r.next() * 0.2, 0.18 + r.next() * 0.12); trees.setColorAt(n, tint); n++;
     }
     trees.count = n; trunks.count = n; trees.instanceMatrix.needsUpdate = true; this.group.add(trees, trunks);
@@ -87,6 +90,15 @@ export class Terrain {
     for (let i = 0; i < NS; i++) { const a = r.next() * 6.28, d = Math.sqrt(r.next()) * TOWN_R; const x = TOWN.x + Math.cos(a) * d, z = TOWN.z + Math.sin(a) * d; m.compose(p.set(x, this.heightAt(x, z) + 6, z), q.identity(), s.set(1, 1, 1)); this.streetLights.setMatrixAt(i, m); this.streetLights.setColorAt(i, this.dark); }
     this.group.add(buildings, this.windows, this.streetLights);
     this.applyLit(0);
+  }
+  /** Is there a tree crown over this point? */
+  treeAt(x: number, z: number): boolean {
+    const cx = Math.floor(x / 6), cz = Math.floor(z / 6);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const cell = this.treeGrid.get((cx + i) * 4096 + cz + j); if (!cell) continue;
+      for (let k = 0; k < cell.length; k += 3) { const dx = x - cell[k], dz = z - cell[k + 1]; if (dx * dx + dz * dz < cell[k + 2] * cell[k + 2]) return true; }
+    }
+    return false;
   }
   /** Set fraction (0..1) of town lights on. */
   applyLit(f: number) {

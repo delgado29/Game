@@ -47,7 +47,7 @@ export class Hud {
   fade(a: number) { this.css(this.fadeEl, 'opacity', a.toFixed(2)); }
 
   update(dt: number, c: Climber, w: Weather, objective: string, hint: string, timer: string, timerOver = false) {
-    this.text(this.altNum, Math.max(0, c.altitude).toFixed(0));
+    this.text(this.altNum, Math.max(0, c.airborne ? c.agl : c.altitude).toFixed(0));
     const sp = clamp(c.stamina / c.maxStamina, 0, 1); this.pct(this.stamBar, sp); this.cls(this.stam, sp < 0.25 ? 'meter stam low' : 'meter stam');
     this.pct(this.windBar, w.windSpeed / 1.4);
     // protection badge

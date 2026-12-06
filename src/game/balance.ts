@@ -7,6 +7,8 @@ export const B = {
   regenPlatform: 12, regenGround: 25,
   // falls
   stumbleVel: 8, catchCost: 22, arresterDrop: 0.6, arresterCost: 12, regrabVel: 4.5,
+  // parachute: lowest platform you may jump from, drag tuned for ~50 m/s terminal speed, canopy airspeed and sink (m/s), wind push per unit of weather wind, seconds of full brakes before a stall
+  jumpMin: 45, airDrag: 0.0039, chuteSpeed: 8, chuteSink: 3.5, chuteWind: 6, stallTime: 2.2,
   // lanyard
   leash: 3.4, clipReach: 1.35,
   // career

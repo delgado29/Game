@@ -6,6 +6,7 @@ export interface Gear {
   /** Rank needed before the shop sells it. */ rank?: number;
   /** Upgradeable up to level 3. `lv` describes what each level gives. */ lv?: { en: string; es: string }[];
   /** Weight per level, when upgrades make it lighter. */ kgLv?: number[];
+  /** Single use: bought by the unit, kept in stock in the van, spent when used. */ consumable?: boolean;
 }
 
 export const GEAR: Gear[] = [
@@ -26,6 +27,9 @@ export const GEAR: Gear[] = [
   { id: 'rations', en: 'Water & gels', es: 'Agua y geles', kg: 0.6, price: 60, descEn: 'More stamina, faster recovery on platforms.', descEs: 'Más aguante y recuperación más rápida en plataformas.',
     lv: [{ en: '+30 stamina', es: '+30 aguante' }, { en: '+45 stamina', es: '+45 aguante' }, { en: '+60 stamina', es: '+60 aguante' }] },
   { id: 'headlamp', en: 'Headlamp', es: 'Frontal', kg: 0.3, price: 180, rank: 1, descEn: 'Light for night shifts. Required after dark.', descEs: 'Luz para turnos de noche. Obligatorio a oscuras.' },
+  { id: 'chute', en: 'Reserve parachute', es: 'Paracaídas de reserva', kg: 3.0, price: 140, consumable: true, descEn: 'One jump down from a finished job, 45 m or higher. Spent when you jump. Buy as many as you like.', descEs: 'Un salto de bajada tras terminar el trabajo, desde 45 m o más. Se gasta al saltar. Compra los que quieras.' },
+  { id: 'rig', en: 'BASE rig', es: 'Equipo de salto', kg: 3.5, price: 2400, rank: 2, descEn: 'Your own canopy. Repacked in the van after every jump, free. Upgrades open it faster and glide further.', descEs: 'Tu propia vela. Se repliega en la furgoneta tras cada salto, gratis. Las mejoras la abren antes y planea más.',
+    lv: [{ en: 'Opens in 0.8 s', es: 'Abre en 0,8 s' }, { en: 'Opens in 0.65 s, +10% glide', es: 'Abre en 0,65 s, +10% planeo' }, { en: 'Opens in 0.5 s, +20% glide, softer flare', es: 'Abre en 0,5 s, +20% planeo, frenada más suave' }] },
   { id: 'arrester', en: 'Cable grab', es: 'Anticaídas deslizante', kg: 1.5, price: 700, rank: 3, descEn: 'Rides the safety cable with you: no re-clipping while the cable is intact. Useless where it is cut.', descEs: 'Te sigue por el cable de seguridad: sin reanclar mientras el cable esté intacto. Inútil donde está cortado.' },
 ];
 /** The backpack itself is upgraded, not carried as an item. */
@@ -33,6 +37,15 @@ export const PACK_LV = [8, 9, 10];
 export const PACK_PRICE = [0, 220, 480];
 
 export const gearById = (id: string) => GEAR.find((g) => g.id === id)!;
+/** Owned for good, or with at least one in stock for single-use items. */
+export const isOwned = (id: string) => (gearById(id)?.consumable ? (save.consumables[id] ?? 0) > 0 : save.owned.includes(id));
+export const stock = (id: string) => save.consumables[id] ?? 0;
+/** Pays for one item: a permanent one joins the collection, a consumable adds one to the stock. */
+export function buyGear(id: string): boolean {
+  const g = gearById(id); if (!g || save.credits < g.price) return false; save.credits -= g.price;
+  if (g.consumable) save.consumables[id] = stock(id) + 1; else if (!save.owned.includes(id)) save.owned.push(id);
+  return true;
+}
 export const gearLevel = (id: string) => Math.min(3, Math.max(1, save.gearLv[id] ?? 1));
 export const gearKg = (id: string) => { const g = gearById(id); if (!g) return 0; return g.kgLv ? g.kgLv[gearLevel(id) - 1] : g.kg; };
 export const packWeight = (ids: string[]) => ids.reduce((s, id) => s + gearKg(id), 0);
@@ -49,6 +62,7 @@ export const upgradeCost = (id: string): number | null => {
 export interface Perks {
   weight: number; fatigueMul: number; gloves: boolean; leash: number; maxStamina: number; regen: number; warnLead: number;
   tools: boolean; battery: boolean; analyzer: boolean; camera: boolean; drone: boolean; headlamp: boolean; arrester: boolean;
+  /** Which parachute would open: the owned rig first, then a reserve from stock. */ chute: 'rig' | 'reserve' | null; rigLv: number;
 }
 export function buildPerks(loadout: string[]): Perks {
   const has = (id: string) => loadout.includes(id); const lv = (id: string) => gearLevel(id);
@@ -61,5 +75,6 @@ export function buildPerks(loadout: string[]): Perks {
     warnLead: 1.5 + (has('wradio') ? [3, 4, 5][lv('wradio') - 1] : 0),
     tools: has('tools'), battery: has('battery'), analyzer: has('analyzer'), camera: has('camera'), drone: has('drone'),
     headlamp: has('headlamp'), arrester: has('arrester'),
+    chute: has('rig') && save.owned.includes('rig') ? 'rig' : has('chute') && stock('chute') > 0 ? 'reserve' : null, rigLv: lv('rig'),
   };
 }

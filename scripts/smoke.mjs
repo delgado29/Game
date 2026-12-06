@@ -196,6 +196,30 @@ st = await state(); assert(st.state === 'ladder' && st.falls === 1 && st.y > 66.
 await ev(() => { window.SIGNAL.teleport(82); window.SIGNAL.sim(0.1); }); st = await state(); assert(st.prot === 'none', 'cable grab is useless where the cable is cut');
 await ev(() => window.SIGNAL.game.endClimb(false));
 
+// ---------- parachute ----------
+await ev(() => { const s = window.SIGNAL.save; s.consumables.chute = 1; });
+await startJob('pinegrove', { id: 'standing:pinegrove:maintenance', kind: 'maintenance', towerId: 'pinegrove', daily: false, reward: 90, xp: 30 }, ['harness', 'tools', 'chute']);
+const edge = async (y) => { await onto(y); await ev(() => { const c = window.SIGNAL.climber; const p = c.tower.platforms[c.lastPlatform]; c.pos.set(-(p.hw + 0.75), c.pos.y, 0); window.SIGNAL.sim(0.05); }); return ev(() => window.SIGNAL.climber.prompt); };
+st = await edge(90); assert(!/Jump|Saltar/.test(st), `no jump before the job is done (${st})`);
+await ev(() => window.SIGNAL.climber.completeJob());
+st = await edge(30); assert(!/Jump|Saltar/.test(st), 'no jump below 45 m');
+st = await edge(90); assert(/Jump|Saltar/.test(st), 'jump offered at the top railing after the job');
+await tap('act'); await sim(0.5);
+st = await ev(() => ({ state: window.SIGNAL.climber.state, stock: window.SIGNAL.save.consumables.chute, packed: window.SIGNAL.save.loadout.includes('chute'), jumps: window.SIGNAL.save.stats.jumps }));
+assert(st.state === 'freefall' && st.stock === 0 && !st.packed && st.jumps === 1, 'jumping spends the reserve and unpacks it'); await snap('freefall');
+await tap('gripL'); await sim(1.5); await ev(() => { window.SIGNAL.climber.pitch = 0.9; window.SIGNAL.sim(0.05); }); await snap('canopy');
+st = await ev(() => ({ state: window.SIGNAL.climber.state, open: window.SIGNAL.climber.openT })); assert(st.state === 'canopy' && st.open === 1, 'canopy opens on a grip');
+st = await ev(() => { const S = window.SIGNAL, c = S.climber; for (let i = 0; i < 900 && c.state === 'canopy'; i++) { if (c.agl < 4) { S.press('gripL'); S.press('gripR'); } S.sim(0.05); } S.release('gripL'); S.release('gripR'); S.sim(0.05); return { state: c.state, landing: c.lastLanding, prompt: c.prompt }; });
+assert(st.state === 'ground' && st.landing !== null, `canopy flight ends on the ground (${st.landing})`); await snap('landed');
+// a landing into a tree crown
+st = await ev(() => { const S = window.SIGNAL, c = S.climber, T = S.game.terrain; let at = null; for (let x = -300; x < 300 && !at; x += 3) for (let z = -300; z < 300 && !at; z += 3) if (Math.hypot(x, z) > 60 && T.treeAt(x, z)) at = [x, z];
+  c.state = 'canopy'; c.openT = 1; c.jumpChute = 'rig'; c.pos.set(at[0], T.heightAt(at[0], at[1]) + 1.5, at[1]); c.air.set(0, -2, 0); S.sim(1); return { landing: c.lastLanding, state: c.state }; });
+assert(st.landing === 'tree' && st.state === 'ground', 'landing in the trees is a tree landing');
+// not pulling is fatal
+await ev(() => { const S = window.SIGNAL, c = S.climber; c.state = 'freefall'; c.pos.set(-60, S.game.terrain.heightAt(-60, 0) + 70, 0); c.air.set(0, 0, 0); S.sim(6); });
+st = await ev(() => window.SIGNAL.climber.state); assert(st === 'dead', 'not pulling the canopy is fatal');
+await ev(() => window.SIGNAL.game.endClimb(false));
+
 // ---------- Black Ridge sabotage ----------
 await startJob('blackridge', null, ['harness', 'tools', 'battery', 'drone', 'analyzer']);
 st = await ev(() => ({ anchors: window.SIGNAL.tower.anchors.some((a) => a > 78 && a < 92), mul: window.SIGNAL.climber.perks.fatigueMul })); assert(!st.anchors, 'no anchors inside the cut range');

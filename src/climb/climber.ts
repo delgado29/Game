@@ -10,9 +10,12 @@ import { makeHand, makeClimberFigure } from '../world/props';
 import { t } from '../core/i18n';
 import { B } from '../game/balance';
 import type { Perks } from '../game/gear';
+import { Canopy } from './canopy';
 
-export type ClimbState = 'ground' | 'platform' | 'ladder' | 'falling' | 'dead' | 'rest' | 'work';
-export type ClimbEvent = 'clipped' | 'clip' | 'platform' | 'firstPlatform' | 'stepOnTop' | 'repaired' | 'landed' | 'fell' | 'caught' | 'stumble' | 'cut' | 'ice' | 'photo' | 'enterVan' | 'openVan' | 'point';
+export type ClimbState = 'ground' | 'platform' | 'ladder' | 'falling' | 'dead' | 'rest' | 'work' | 'freefall' | 'canopy';
+/** How a parachute landing went. */
+export type Landing = 'clean' | 'hard' | 'brutal' | 'tree';
+export type ClimbEvent = 'clipped' | 'clip' | 'platform' | 'firstPlatform' | 'stepOnTop' | 'repaired' | 'landed' | 'fell' | 'caught' | 'stumble' | 'cut' | 'ice' | 'photo' | 'enterVan' | 'openVan' | 'point' | 'jump' | 'deploy' | 'touchdown';
 export type Protection = 'clipped' | 'arrester' | 'none';
 
 interface Hand { rung: number | null; mesh: THREE.Group; pos: THREE.Vector3; quat: THREE.Quaternion; snapT: number; }
@@ -54,7 +57,17 @@ export class Climber {
   /** 0 day .. 1 night; the headlamp only burns in the dark. */
   night = 0;
   private lamp: THREE.SpotLight;
-  perks: Perks = { weight: 3, fatigueMul: 1, gloves: false, leash: B.leash, maxStamina: 100, regen: B.regenPlatform, warnLead: 1.5, tools: true, battery: false, analyzer: false, camera: false, drone: false, headlamp: false, arrester: false };
+  perks: Perks = { weight: 3, fatigueMul: 1, gloves: false, leash: B.leash, maxStamina: 100, regen: B.regenPlatform, warnLead: 1.5, tools: true, battery: false, analyzer: false, camera: false, drone: false, headlamp: false, arrester: false, chute: null, rigLv: 1 };
+  /** Ground height and tree cover under a point; set by the game from the terrain. */
+  groundAt: (x: number, z: number) => number = () => 0;
+  treeAt: (x: number, z: number) => boolean = () => false;
+  // ---- parachute ----
+  /** World velocity while airborne. */ air = new THREE.Vector3();
+  /** Canopy flight direction (game yaw) and how far the canopy has inflated (0..1). */ heading = 0; openT = 0;
+  brakeL = 0; brakeR = 0; private lookOff = 0; private headingPrev = 0; private stallT = 0; private bank = 0;
+  /** Which parachute is in use on this jump. */ jumpChute: 'rig' | 'reserve' | null = null;
+  lastLanding: Landing | null = null;
+  private canopy: Canopy;
 
   private work: Work | null = null;
   private pullRate = 7;   // how fast the body follows the hands (slower with a heavy pack)
@@ -72,6 +85,7 @@ export class Climber {
     this.figure = makeClimberFigure(); this.figure.visible = false; scene.add(this.figure);
     this.lamp = new THREE.SpotLight(0xfff0d6, 0, 55, 0.55, 0.7, 1.4); this.lamp.position.set(0, 0.12, 0); this.lamp.target.position.set(0, -0.05, -1);
     this.camera.add(this.lamp, this.lamp.target); scene.add(this.camera);
+    this.canopy = new Canopy(scene);
   }
   on(cb: (e: ClimbEvent, data?: unknown) => void) { this.events.push(cb); }
   private emit(e: ClimbEvent, data?: unknown) { for (const cb of this.events) cb(e, data); }
@@ -80,14 +94,14 @@ export class Climber {
     this.pullRate = 7 / (1 + p.weight / 14); this.weather.warnLead = p.warnLead; this.tower.showHazards(p.drone);
   }
   setComfort(fov: number, reduceMotion: boolean) { this.comfort = { fov, motion: reduceMotion ? 0.3 : 1 }; }
-  dispose() { for (const h of this.hands) this.scene.remove(h.mesh); this.scene.remove(this.figure); this.scene.remove(this.camera); this.lamp.dispose(); }
+  dispose() { for (const h of this.hands) this.scene.remove(h.mesh); this.scene.remove(this.figure); this.scene.remove(this.camera); this.lamp.dispose(); this.canopy.dispose(this.scene); }
   reset() {
     this.state = 'ground'; this.pos.set(this.vanPos.x - 2, 0, this.vanPos.z - 3); this.yaw = Math.atan2(this.pos.x, this.pos.z); this.pitch = 0.25;
     this.stamina = this.maxStamina; this.anchor = null; this.falls = 0; this.maxAlt = 0; this.elapsed = 0; this.clips = 0;
     this.repaired = false; this.work = null; this.lastPlatform = -1; this.descending = false; this.platformsSeen.clear();
     this.cutWarned = false; this.iceWarned = false; this.message = ''; this.prompt = '';
     for (const h of this.hands) h.rung = null;
-    this.figure.visible = false; this.shake = 0; this.vel = 0;
+    this.figure.visible = false; this.shake = 0; this.vel = 0; this.canopy.setVisible(false); this.jumpChute = null; this.lastLanding = null;
   }
   /** Put the climber back on a platform reached earlier (resuming a saved climb). */
   restoreAt(pi: number, s: { elapsed: number; falls: number; maxAlt: number; repaired: boolean }) {
@@ -101,6 +115,9 @@ export class Climber {
   get chest() { return this.pos.y + CHEST; }
   get gripping() { return (this.hands[0].rung !== null ? 1 : 0) + (this.hands[1].rung !== null ? 1 : 0); }
   get onLadder() { return this.state === 'ladder' || this.state === 'falling'; }
+  get airborne() { return this.state === 'freefall' || this.state === 'canopy'; }
+  /** Height above the ground right below. */
+  get agl() { return this.pos.y - this.groundAt(this.pos.x, this.pos.z); }
   get anchorY() { return this.anchor === null ? null : this.tower.anchors[this.anchor]; }
   /** 0..1 how much of the lanyard is used up (0 when unclipped). */
   get leashFrac() { const ay = this.anchorY; return ay === null ? 0 : clamp(Math.abs(this.chest - ay) / this.leash, 0, 1); }
@@ -135,6 +152,8 @@ export class Climber {
       case 'falling': this.updateFall(dt); break;
       case 'rest': this.updateRest(dt); break;
       case 'work': this.updateWork(dt); break;
+      case 'freefall': this.updateFreefall(dt); break;
+      case 'canopy': this.updateCanopy(dt); break;
       case 'dead': this.deadT += dt; break;
     }
     this.maxAlt = Math.max(this.maxAlt, this.pos.y);
@@ -147,9 +166,9 @@ export class Climber {
   private updateWalk(dt: number, ground: boolean) {
     const mv = this.input.move; const T = this.tower;
     if (mv.x || mv.y) {
-      const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), k = B.walkSpeed * dt;
+      const far = ground && Math.hypot(this.pos.x, this.pos.z) > 45; const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), k = B.walkSpeed * (far ? 1.7 : 1) * dt;
       const np = v1.set(this.pos.x + (-sy * mv.y + cy * mv.x) * k, this.pos.y, this.pos.z + (-cy * mv.y - sy * mv.x) * k);
-      if (ground) { if (Math.hypot(np.x, np.z) < 42 && !this.hitsTowerBase(np) && !this.hitsVan(np)) this.pos.copy(np); }
+      if (ground) { if (Math.hypot(np.x, np.z) < 900 && !this.hitsTowerBase(np) && !this.hitsVan(np)) { this.pos.copy(np); this.pos.y = this.groundAt(np.x, np.z); } }
       else {
         const p = T.platforms[this.lastPlatform]; const out = p.hw + 1.1 - 0.25, inn = p.hw - 0.15 + 0.25; const top = p.y === T.topY;
         if (Math.abs(np.x) < out && Math.abs(np.z) < out && (top || Math.abs(np.x) > inn || Math.abs(np.z) > inn)) this.pos.copy(np);
@@ -163,11 +182,12 @@ export class Climber {
       else if (this.repaired && this.pos.distanceTo(this.vanPos) < 3.4) { this.prompt = `${t('toVan')}${this.k('F')}`; if (act) this.emit('enterVan'); }
     } else {
       const p = T.platforms[this.lastPlatform]; const isTop = p.y === T.topY;
-      const pt = T.nearestPoint(this.pos, this.lastPlatform, 1.6);
+      const pt = T.nearestPoint(this.pos, this.lastPlatform, 1.0);
       if (Math.abs(this.pos.x) < 0.9 && this.pos.z > p.hw + 0.1) { this.prompt = `${t('grabLadder')}${this.k('F')}`; if (act) this.mountLadder(p.y); }
       else if (isTop && !this.repaired && this.txSteps && Math.hypot(this.pos.x - T.transmitter.x, this.pos.z - T.transmitter.z) < 2.0) {
         this.prompt = `${t('repair')} — ${this.holdHint()}`; if (this.input.held.has('act')) this.startRepair();
       } else if (pt) this.offerPoint(pt);
+      else { const out = this.jumpEdge(); if (out) { this.prompt = `${t('jump')}${this.k('F')}`; if (act) this.jump(out); } }
       if (this.input.pressed.has('rest')) this.startRest(); else if (!this.prompt) this.prompt = `${t('rest')}${this.k('V')}`;
     }
     if (this.input.pressed.has('photo') && this.perks.camera) this.emit('photo');
@@ -177,6 +197,21 @@ export class Climber {
     const key = pt.kind === 'page' ? 'wPage' : pt.kind === 'fragment' ? 'wFragment' : 'wInspect';
     this.prompt = `${t(key)} — ${this.holdHint()}`;
     if (this.input.held.has('act')) this.startWork([{ key, dur: pt.kind === 'page' ? 0.7 : pt.kind === 'fragment' ? 2.6 : 2.0 }], () => this.emit('point', pt));
+  }
+  /** Outward direction if the climber stands at a railing they may jump from, else null. */
+  private jumpEdge(): THREE.Vector3 | null {
+    const p = this.tower.platforms[this.lastPlatform]; if (!this.repaired || !this.perks.chute || p.y < B.jumpMin) return null;
+    const out = p.hw + 1.1 - 0.25; const ax = Math.abs(this.pos.x), az = Math.abs(this.pos.z);
+    if (Math.max(ax, az) < out - 0.3) return null;
+    if (this.pos.z > 0 && ax < 0.9) return null; // the ladder gap
+    return ax > az ? new THREE.Vector3(Math.sign(this.pos.x), 0, 0) : new THREE.Vector3(0, 0, Math.sign(this.pos.z));
+  }
+  private jump(out: THREE.Vector3) {
+    this.jumpChute = this.perks.chute; this.state = 'freefall'; this.openT = 0; this.lastLanding = null;
+    this.pos.addScaledVector(out, 0.9); this.pos.y += 0.4;
+    this.air.copy(out).multiplyScalar(3.2); this.air.y = 1.2;
+    this.yaw = Math.atan2(-out.x, -out.z); this.pitch = -0.35; this.anchor = null; for (const h of this.hands) h.rung = null;
+    audio.breath(); haptic(30); this.emit('jump', this.jumpChute);
   }
   private hitsTowerBase(p: THREE.Vector3) { const hw = this.tower.hw(0) + 0.2; return Math.abs(p.x) < hw && Math.abs(p.z) < hw; }
   /** Standing behind the van's rear doors. */
@@ -315,11 +350,80 @@ export class Climber {
     this.state = 'ground'; this.pos.z += 0.6; this.falls++; this.stamina = Math.max(0, this.stamina - 30); this.shake = 1.2; this.flashRed = 0.6;
     this.anchor = null; this.vel = 0; for (const h of this.hands) h.rung = null; audio.jerk(); haptic(60); this.say('stumble', 2); this.emit('stumble');
   }
-  private die() { this.state = 'dead'; this.deadT = 0; this.falls++; audio.jerk(); this.emit('fell'); for (const h of this.hands) h.rung = null; }
+  private die() { this.canopy.setVisible(false); this.air.set(0, 0, 0); this.state = 'dead'; this.deadT = 0; this.falls++; audio.jerk(); this.emit('fell'); for (const h of this.hands) h.rung = null; }
   respawn() {
     if (this.lastPlatform >= 0) { const p = this.tower.platforms[this.lastPlatform]; this.state = 'platform'; this.pos.set(0, p.y, p.hw + 0.55); }
     else { this.state = 'ground'; this.pos.set(0, 0, this.tower.ladderZ(0) + 2.5); }
     this.yaw = 0; this.anchor = null; this.stamina = this.maxStamina * 0.7; this.vel = 0; this.pitch = 0.2; this.shake = 0; this.work = null;
+  }
+
+  // ---------- parachute ----------
+  /** Keep a body in the air out of the tower's footprint. */
+  private clearTower() {
+    const T = this.tower; if (this.pos.y > T.topY + 1.5) return; const hw = T.hw(Math.max(0, this.pos.y)) + 0.6;
+    const ax = Math.abs(this.pos.x), az = Math.abs(this.pos.z); if (ax > hw || az > hw) return;
+    if (hw - ax < hw - az) { this.pos.x = Math.sign(this.pos.x || 1) * hw; this.air.x = Math.abs(this.air.x) * Math.sign(this.pos.x); }
+    else { this.pos.z = Math.sign(this.pos.z || 1) * hw; this.air.z = Math.abs(this.air.z) * Math.sign(this.pos.z); }
+    this.shake = Math.max(this.shake, 0.8); audio.snap();
+  }
+  private wind(out: THREE.Vector3) { const w = this.weather; return out.copy(w.windDir).multiplyScalar(w.windSpeed * B.chuteWind); }
+  private updateFreefall(dt: number) {
+    const a = this.air; const sp = a.length();
+    a.y -= G * dt; a.addScaledVector(a, -B.airDrag * sp * dt);
+    // arching forward tracks a little: W pushes you away from the tower
+    const track = Math.max(0, this.input.move.y) * 5; const fx = -Math.sin(this.yaw) * track, fz = -Math.cos(this.yaw) * track; const wd = this.wind(v1);
+    a.x += (fx + wd.x - a.x) * 0.6 * dt; a.z += (fz + wd.z - a.z) * 0.6 * dt;
+    this.pos.addScaledVector(a, dt); this.clearTower();
+    this.prompt = `${t('pull')}${this.input.isTouch ? '' : ` (${t('pullKeys')})`}`;
+    if (this.input.pressed.has('gripL') || this.input.pressed.has('gripR') || this.input.pressed.has('clip') || this.input.pressed.has('act')) this.deploy();
+    else if (this.agl <= 0) this.touchdown();
+  }
+  private deploy() {
+    this.state = 'canopy'; this.openT = 0; this.heading = this.yaw; this.headingPrev = this.yaw; this.lookOff = 0; this.stallT = 0; this.brakeL = this.brakeR = 0;
+    this.canopy.setVisible(true); audio.chuteOpen(); haptic([20, 40, 60]); this.emit('deploy');
+  }
+  private updateCanopy(dt: number) {
+    const inp = this.input; const lv = this.jumpChute === 'rig' ? this.perks.rigLv : 1; const openDur = this.jumpChute === 'rig' ? [0.8, 0.65, 0.5][lv - 1] : 0.85;
+    const opening = this.openT < 1; this.openT = Math.min(1, this.openT + dt / openDur);
+    if (opening && this.openT >= 1) { this.shake = Math.max(this.shake, 0.9); audio.jerk(); }
+    // brakes: each grip pulls its toggle; S pulls both halfway
+    const half = Math.max(0, -inp.move.y) * 0.5;
+    this.brakeL = damp(this.brakeL, Math.max(inp.held.has('gripL') ? 1 : 0, half), 6, dt); this.brakeR = damp(this.brakeR, Math.max(inp.held.has('gripR') ? 1 : 0, half), 6, dt);
+    const flare = Math.min(this.brakeL, this.brakeR); this.stallT = flare > 0.75 ? this.stallT + dt : Math.max(0, this.stallT - dt * 2);
+    const stalled = this.stallT > B.stallTime;
+    // turning: the braked side slows, so the canopy turns toward it; the stick turns too
+    const steer = clamp(this.brakeR - this.brakeL + inp.move.x, -1.2, 1.2); const turn = steer * 0.95;
+    // the player's look is an offset from the heading that drifts back to centre
+    this.lookOff += this.yaw - (this.headingPrev + this.lookOff); this.heading += turn * dt * this.openT; this.lookOff = damp(this.lookOff, 0, inp.lookX === 0 ? 0.8 : 0, dt);
+    this.yaw = this.heading + this.lookOff; this.headingPrev = this.heading;
+    this.bank = damp(this.bank, -turn * 0.35, 3, dt);
+    const glide = this.jumpChute === 'rig' ? [1, 1.1, 1.2][lv - 1] : 1; const dive = Math.max(0, inp.move.y);
+    const vf = B.chuteSpeed * glide * (1 - 0.55 * flare) * (1 + 0.3 * dive) * (stalled ? 0.3 : 1);
+    const softer = this.jumpChute === 'rig' && lv === 3 ? 0.82 : 0.75;
+    const vs = stalled ? 7 : B.chuteSink * (1 - softer * flare) * (1 + 0.45 * dive) + Math.abs(turn) * 1.2;
+    const wd = this.wind(v1); const k = 1 - Math.exp(-(opening ? 3 : 5) * dt);
+    const tx = -Math.sin(this.heading) * vf + wd.x, tz = -Math.cos(this.heading) * vf + wd.z;
+    this.air.x += (tx - this.air.x) * k * this.openT; this.air.z += (tz - this.air.z) * k * this.openT; this.air.y += (-vs - this.air.y) * k * Math.max(0.15, this.openT);
+    this.air.y -= this.weather.gust * 0.6 * dt; // gusts make it bumpy
+    this.pos.addScaledVector(this.air, dt); this.clearTower();
+    this.prompt = this.agl < 12 ? `${t('flare')}${this.input.isTouch ? '' : ` (${t('flareKeys')})`}` : stalled ? t('stall') : '';
+    if (this.agl <= 0) this.touchdown();
+  }
+  private touchdown() {
+    const gy = this.groundAt(this.pos.x, this.pos.z); this.pos.y = gy; const vy = -this.air.y; const vh = Math.hypot(this.air.x, this.air.z);
+    const slope = Math.abs(this.groundAt(this.pos.x + 1, this.pos.z) - gy) + Math.abs(this.groundAt(this.pos.x, this.pos.z + 1) - gy);
+    const impact = vy + vh * 0.12 + Math.max(0, slope - 0.35) * 3; // gentle slopes are fine, steep ones roll you const open = this.state === 'canopy' && this.openT > 0.5;
+    this.canopy.setVisible(false); this.air.set(0, 0, 0); this.state = 'ground'; this.pitch = 0.1;
+    let landing: Landing;
+    if (!open && impact > B.stumbleVel) { this.die(); return; }
+    if (impact > 9.5) { this.die(); return; }
+    if (this.treeAt(this.pos.x, this.pos.z)) { landing = 'tree'; this.elapsed += 45; this.stamina = Math.max(0, this.stamina - 30); this.shake = 1; this.say('treeLanding', 3); audio.snap(); }
+    else if (impact > 6.5) { landing = 'brutal'; this.elapsed += 20; this.falls++; this.stamina = Math.max(0, this.stamina - 45); this.shake = 1.4; this.flashRed = 0.8; audio.jerk(); this.say('brutalLanding', 3); }
+    else if (impact > 4.3) { landing = 'hard'; this.falls++; this.stamina = Math.max(0, this.stamina - 25); this.shake = 1; this.flashRed = 0.5; audio.jerk(); this.say('hardLanding', 2.5); }
+    else { landing = 'clean'; this.shake = 0.3; audio.step(false); this.say('cleanLanding', 2.5); }
+    haptic(landing === 'clean' ? 20 : 70); this.lastLanding = landing;
+    this.emit('touchdown', { landing, impact, dist: Math.hypot(this.pos.x - this.vanPos.x, this.pos.z - this.vanPos.z) });
+    if (this.repaired) this.emit('landed');
   }
 
   // ---------- rest / look down ----------
@@ -377,6 +481,7 @@ export class Climber {
       cam.fov = damp(cam.fov, 60, 3, dt); cam.updateProjectionMatrix(); return;
     }
     const m = this.comfort.motion;
+    if (this.airborne) { this.airCamera(dt, m); return; }
     const swayX = ((Math.sin(this.time * 1.7) * 0.03 + Math.sin(this.time * 4.3) * 0.012) * wind * hf + w.gust * 0.09 * Math.sin(this.time * 6.1) * hf) * m;
     const walking = (this.state === 'ground' || this.state === 'platform') && (this.input.move.x !== 0 || this.input.move.y !== 0);
     const swayY = (Math.sin(this.time * 2.3) * 0.015 * wind * hf + (this.onLadder ? Math.sin(this.time * 2.0) * 0.01 : 0) + (walking ? Math.abs(Math.sin(this.walkPhase)) * 0.035 : 0)) * m;
@@ -390,12 +495,26 @@ export class Climber {
     cam.updateMatrixWorld();
     this.lamp.intensity = this.perks.headlamp ? this.night * 70 : 0;
   }
+  private airCamera(dt: number, m: number) {
+    const cam = this.camera; const free = this.state === 'freefall'; const sh = this.shake * 0.08 * m; const buffet = free ? Math.min(1, this.air.length() / 40) * 0.01 * m : 0;
+    cam.position.set(this.pos.x + (Math.random() - 0.5) * (sh + buffet), this.pos.y + EYE + (Math.random() - 0.5) * (sh + buffet), this.pos.z + (Math.random() - 0.5) * sh);
+    cam.rotation.order = 'YXZ'; cam.rotation.set(this.pitch, this.yaw, free ? 0 : this.bank * 0.6 * m);
+    cam.fov = damp(cam.fov, this.comfort.fov + (free ? 18 : 4), 3, dt); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    this.lamp.intensity = this.perks.headlamp ? this.night * 70 : 0;
+  }
   private updateHands(dt: number) {
     const T = this.tower; const cam = this.camera; const show = this.state !== 'rest' && this.state !== 'dead';
     for (let i = 0; i < 2; i++) {
       const h = this.hands[i]; h.mesh.visible = show; if (!show) continue;
       const side = i === 0 ? -1 : 1; const tp = v1; const tq = q1;
-      if (this.state === 'work') {
+      if (this.state === 'freefall') {
+        tp.set(side * 0.42, -0.14 + Math.sin(this.time * 9 + i) * 0.01, -0.55).applyMatrix4(cam.matrixWorld);
+        tq.copy(cam.quaternion).multiply(q2.setFromEuler(e1.set(-0.2, 0, side * 1.2)));
+      } else if (this.state === 'canopy') {
+        const b = i === 0 ? this.brakeL : this.brakeR;
+        tp.set(side * 0.3, 0.13 - b * 0.4, -0.42).applyMatrix4(cam.matrixWorld);
+        tq.copy(cam.quaternion).multiply(q2.setFromEuler(e1.set(0.7 - b * 0.9, 0, side * 0.2)));
+      } else if (this.state === 'work') {
         tp.set(side * 0.22, -0.3 + Math.sin(this.time * 7 + i * 2) * 0.02, -0.45).applyMatrix4(cam.matrixWorld);
         tq.copy(cam.quaternion).multiply(q2.setFromEuler(e1.set(-1.2, 0, 0)));
       } else if (h.rung !== null && this.onLadder) {
@@ -406,8 +525,11 @@ export class Climber {
         tp.set(side * 0.26, -0.28 + bob + reach * 0.5, -0.5 - reach).applyMatrix4(cam.matrixWorld);
         tq.copy(cam.quaternion).multiply(q2.setFromEuler(e1.set(-0.9, side * 0.25, side * 0.3)));
       }
-      h.pos.lerp(tp, 1 - Math.exp(-16 * dt)); h.quat.slerp(tq, 1 - Math.exp(-14 * dt)); h.mesh.position.copy(h.pos); h.mesh.quaternion.copy(h.quat);
+      // in the air the body moves several metres a second: smoothing would leave the hands behind the camera
+      if (this.airborne) h.pos.copy(tp); else h.pos.lerp(tp, 1 - Math.exp(-16 * dt));
+      h.quat.slerp(tq, 1 - Math.exp(-14 * dt)); h.mesh.position.copy(h.pos); h.mesh.quaternion.copy(h.quat);
     }
+    if (this.state === 'canopy') this.canopy.place(dt, v1.set(this.pos.x, this.pos.y + 1.25, this.pos.z), this.heading, this.openT, this.brakeL, this.brakeR, this.bank, this.hands[0].pos, this.hands[1].pos);
   }
 
   // ---------- debug helpers (headless tests) ----------
