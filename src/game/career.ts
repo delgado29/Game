@@ -49,20 +49,3 @@ export class Ledger {
   get xp() { return this.lines.reduce((s, l) => s + l.xp, 0); }
   get credits() { return this.lines.reduce((s, l) => s + l.credits, 0); }
 }
-
-/** Long-term goals shown on the career screen. They carry no reward: they are a record. */
-export function milestones(): { en: string; es: string; done: boolean; progress: string }[] {
-  const st = save.stats; const totalMedals = TOWERS.length * MEDALS.length;
-  const allPages = TOWERS.flatMap((t) => t.collectibles).filter((c) => c.kind === 'page');
-  const m = (en: string, es: string, cur: number, goal: number) => ({ en, es, done: cur >= goal, progress: `${Math.min(cur, goal)} / ${goal}` });
-  return [
-    m('Restore every tower', 'Restaura todas las torres', Object.keys(save.completed).length, TOWERS.length),
-    m('Climb a vertical kilometre', 'Escala un kilómetro vertical', st.meters, 1000),
-    m('Climb five vertical kilometres', 'Escala cinco kilómetros verticales', st.meters, 5000),
-    m('Finish 10 contracts', 'Completa 10 contratos', st.contracts, 10),
-    m('Clip 500 anchors', 'Ancla 500 veces', st.clips, 500),
-    m('Read the whole logbook', 'Lee toda la bitácora', save.pages.length, allPages.length),
-    m('Complete every photo assignment', 'Completa todos los encargos fotográficos', save.photoGoals.length, 8),
-    m('Earn every medal', 'Gana todas las medallas', medalCount(), totalMedals),
-  ];
-}

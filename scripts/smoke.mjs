@@ -117,7 +117,7 @@ await sim(7); st = await ev(() => ({ done: window.SIGNAL.save.tutorialDone, hint
 // ---------- collectibles and photo assignments ----------
 let xp0 = await ev(() => window.SIGNAL.save.xp);
 await workPoint('pg-p1', 1.0);
-st = await ev(() => ({ pages: window.SIGNAL.save.pages.slice(), xp: window.SIGNAL.save.xp, note: document.querySelector('.radio').className })); assert(st.pages.includes('pg-p1') && st.xp === xp0 + 25 && st.note.includes('note'), 'logbook page collected and shown'); await snap('page-note');
+st = await ev(() => ({ pages: window.SIGNAL.save.pages.slice(), xp: window.SIGNAL.save.xp, note: document.querySelector('.radio').className })); assert(st.pages.includes('pg-p1') && st.xp >= xp0 + 25 && st.note.includes('note'), 'logbook page collected and shown'); await snap('page-note');
 await ev(() => { const c = window.SIGNAL.climber; c.pos.set(0, c.pos.y, c.tower.platforms[0].hw + 0.4); c.yaw = Math.PI; c.pitch = -0.7; window.SIGNAL.sim(0.1); }); await snap('platform-lookdown');
 await tap('rest'); await sim(0.7); st = await state(); assert(st.state === 'rest', 'rest mode'); await snap('rest-orbit');
 let cr0 = await ev(() => window.SIGNAL.save.credits);
@@ -147,7 +147,9 @@ await ev(() => { const c = window.SIGNAL.climber; c.pos.set(5.5, 0, 11); c.yaw =
 st = await ev(() => { const S = window.SIGNAL, s = S.save; return { mode: S.game.mode, done: !!s.completed.pinegrove, unlocked: s.unlocked.slice(), xp: s.xp, medals: s.medals.pinegrove, rank: S.rankOf(), cp: s.checkpoint, lines: document.querySelectorAll('.ledger .line').length }; });
 assert(st.mode === 'debrief' && st.done && st.unlocked.includes('blackridge') && st.cp === null, 'debrief: tower restored, next unlocked, checkpoint cleared');
 assert(st.xp - xp0 >= 90 + 150 + 25 + 40 + 40 && st.medals.includes('restored') && !st.medals.includes('clean') && st.lines >= 4, `XP ledger adds up (+${st.xp - xp0} XP, medals ${st.medals})`);
-assert(st.rank >= 1 && (await page.locator('.unlocks').innerText()).match(/Headlamp|Frontal/), 'promotion unlocks the headlamp'); await page.waitForTimeout(900); await snap('debrief');
+assert(st.rank >= 1 && (await page.locator('.unlocks').innerText()).match(/Headlamp|Frontal/), 'promotion unlocks the headlamp');
+st = await ev(() => ({ ach: window.SIGNAL.achievements(), ledger: document.querySelector('.ledger').innerText }));
+assert(st.ach.towers === 1 && st.ach.pages === 1 && st.ach.firstCatch === 1 && /Achievement|Logro/.test(st.ledger), `achievements unlock and pay in the debrief (${JSON.stringify(st.ach)})`); await page.waitForTimeout(900); await snap('debrief');
 
 // ---------- persistence, map, contracts ----------
 await boot(); st = await ev(() => ({ done: !!window.SIGNAL.save.completed.pinegrove, photos: window.SIGNAL.save.photos.length, pages: window.SIGNAL.save.pages.length, lit: window.SIGNAL.game.terrain.lit }));
@@ -169,7 +171,9 @@ for (let i = 0; i < 3; i++) { const y = [30, 60, 90][i]; await onto(y); await wo
 st = await state(); assert(st.repaired, 'all three tags checked completes the job'); await snap('inspect-done');
 await toVan();
 st = await ev(() => { const S = window.SIGNAL, s = S.save; return { mode: S.game.mode, credits: s.credits, done: s.contractsDone.ids.slice(), contracts: s.stats.contracts }; });
-assert(st.mode === 'debrief' && st.credits === cr0 + inspect.reward && st.done.includes(inspect.id) && st.contracts === 1, `inspection paid ${inspect.reward} ¢ once`);
+const ledger = await page.locator('.ledger').innerText();
+assert(st.mode === 'debrief' && st.credits >= cr0 + inspect.reward && st.done.includes(inspect.id) && st.contracts === 1 && ledger.includes(`+${inspect.reward} ¢`), `inspection paid ${inspect.reward} ¢ (+${st.credits - cr0} with bonuses)`);
+assert(/(Rank bonus|Bono de rango) \+\d+%/.test(ledger) && /No falls|Sin caídas/.test(ledger), 'clean finish and rank bonus pay credits'); await snap('debrief-bonus');
 await btn(/Back to the van|A la furgoneta/).click(); await btn(/Network|Red y/).click(); await page.locator('[data-tower="pinegrove"]').click();
 assert(await page.locator('.job.done').count() === 1, 'finished daily contract shows as done'); await btn(/Back|Volver/).click();
 // express contract: late pays 40%
@@ -178,13 +182,19 @@ cr0 = await ev(() => window.SIGNAL.save.credits);
 await startJob('pinegrove', express, ['harness', 'tools']);
 await ev(() => { const c = window.SIGNAL.climber; c.elapsed = 500; c.completeJob(); window.SIGNAL.sim(0.1); });
 assert(await ev(() => document.querySelector('.timer').classList.contains('over')), 'express timer shows overtime'); await toVan();
-st = await ev(() => window.SIGNAL.save.credits); assert(st === cr0 + 80, `late express pays 40% (${st - cr0} ¢)`);
+st = (await page.locator('.ledger').innerText()).split('\n'); { const i = st.findIndex((l) => /\((late|tarde)\)/.test(l)); assert(i >= 0 && st.slice(i, i + 3).includes('+80 ¢'), 'late express pays 40% (80 ¢)'); }
 await btn(/Back to the van|A la furgoneta/).click();
 
 // ---------- upgrades and the cable grab ----------
 await ev(() => { const S = window.SIGNAL, s = S.save; s.credits = 5000; s.loadout = ['harness', 'tools', 'gloves']; S.game.menus.job = { towerId: 'blackridge', contract: null }; S.screen('gearlist'); });
 cr0 = 5000; await page.locator('.card[data-gear="gloves"] .btn.up').click();
 st = await ev(() => ({ lv: window.SIGNAL.save.gearLv.gloves, credits: window.SIGNAL.save.credits })); assert(st.lv === 2 && st.credits < cr0, `glove upgrade bought (${cr0 - st.credits} ¢)`);
+await page.locator('.card[data-gear="gloves"] .btn.up').click();
+st = await ev(() => ({ lv: window.SIGNAL.save.gearLv.gloves, maxed: window.SIGNAL.achievements().maxedOut, toast: document.querySelector('.toasts')?.innerText ?? '' }));
+assert(st.lv === 3 && st.maxed === 1 && /Top of the line|Lo mejor/.test(st.toast), 'level III upgrade unlocks a feat with a notice');
+// counter tiers pay more each time
+st = await ev(() => { const S = window.SIGNAL, s = S.save; const paid = []; for (const n of [1, 10, 50]) { const c0 = s.credits; s.stats.jumps = n; S.checkAch(); paid.push(s.credits - c0); } return { paid, lv: S.achievements().jumps }; });
+assert(st.lv === 3 && st.paid[0] < st.paid[1] && st.paid[1] < st.paid[2], `jump tiers pay more each time (${st.paid.join(' < ')})`);
 await page.locator('.card.fixed .btn.up').first().click();
 st = await ev(() => window.SIGNAL.save.gearLv.pack); assert(st === 2 && (await page.locator('.weight').innerText()).includes('/ 9 kg'), 'pack upgrade raises capacity to 9 kg'); await snap('loadout-upgrades');
 await ev(() => { const s = window.SIGNAL.save; s.owned.push('arrester', 'analyzer'); });
@@ -204,9 +214,9 @@ st = await edge(90); assert(!/Jump|Saltar/.test(st), `no jump before the job is 
 await ev(() => window.SIGNAL.climber.completeJob());
 st = await edge(30); assert(!/Jump|Saltar/.test(st), 'no jump below 45 m');
 st = await edge(90); assert(/Jump|Saltar/.test(st), 'jump offered at the top railing after the job');
-await tap('act'); await sim(0.5);
+const jumps0 = await ev(() => window.SIGNAL.save.stats.jumps); await tap('act'); await sim(0.5);
 st = await ev(() => ({ state: window.SIGNAL.climber.state, stock: window.SIGNAL.save.consumables.chute, packed: window.SIGNAL.save.loadout.includes('chute'), jumps: window.SIGNAL.save.stats.jumps }));
-assert(st.state === 'freefall' && st.stock === 0 && !st.packed && st.jumps === 1, 'jumping spends the reserve and unpacks it'); await snap('freefall');
+assert(st.state === 'freefall' && st.stock === 0 && !st.packed && st.jumps === jumps0 + 1, 'jumping spends the reserve and unpacks it'); await snap('freefall');
 await tap('gripL'); await sim(1.5); await ev(() => { window.SIGNAL.climber.pitch = 0.9; window.SIGNAL.sim(0.05); }); await snap('canopy');
 st = await ev(() => ({ state: window.SIGNAL.climber.state, open: window.SIGNAL.climber.openT })); assert(st.state === 'canopy' && st.open === 1, 'canopy opens on a grip');
 st = await ev(() => { const S = window.SIGNAL, c = S.climber; for (let i = 0; i < 900 && c.state === 'canopy'; i++) { if (c.agl < 4) { S.press('gripL'); S.press('gripR'); } S.sim(0.05); } S.release('gripL'); S.release('gripR'); S.sim(0.05); return { state: c.state, landing: c.lastLanding, prompt: c.prompt }; });
@@ -245,6 +255,7 @@ await ev(() => window.SIGNAL.game.endClimb(false));
 
 // ---------- van screens ----------
 await btn(/Career|Carrera/).click(); await snap('career'); await btn(/Back|Volver/).click();
+await btn(/^Achievements|^Logros/).click(); await snap('achievements'); assert(await page.locator('.ach.done').count() >= 3, 'achievements screen shows finished ones'); await btn(/Back|Volver/).click();
 await btn(/Logbook|Bitácora/).click(); await snap('logbook'); assert((await page.locator('.page:not(.missing)').count()) === 1, 'logbook shows the page found'); await btn(/Back|Volver/).click();
 await btn(/Gallery|Galería/).click(); await snap('gallery'); assert(await page.locator('.goal.on').count() === 1, 'gallery ticks the finished assignment'); await btn(/Back|Volver/).click();
 await btn(/Settings|Ajustes/).click(); await btn(/Field of view|Campo de visión/).click(); await btn(/Reduce motion|Reducir movimiento/).click(); await snap('settings');

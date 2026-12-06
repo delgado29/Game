@@ -7,6 +7,7 @@ export interface Gear {
   /** Upgradeable up to level 3. `lv` describes what each level gives. */ lv?: { en: string; es: string }[];
   /** Weight per level, when upgrades make it lighter. */ kgLv?: number[];
   /** Single use: bought by the unit, kept in stock in the van, spent when used. */ consumable?: boolean;
+  /** Explicit upgrade prices for levels II and III, when the formula would be out of scale. */ upCost?: number[];
 }
 
 export const GEAR: Gear[] = [
@@ -28,7 +29,7 @@ export const GEAR: Gear[] = [
     lv: [{ en: '+30 stamina', es: '+30 aguante' }, { en: '+45 stamina', es: '+45 aguante' }, { en: '+60 stamina', es: '+60 aguante' }] },
   { id: 'headlamp', en: 'Headlamp', es: 'Frontal', kg: 0.3, price: 180, rank: 1, descEn: 'Light for night shifts. Required after dark.', descEs: 'Luz para turnos de noche. Obligatorio a oscuras.' },
   { id: 'chute', en: 'Reserve parachute', es: 'Paracaídas de reserva', kg: 3.0, price: 140, consumable: true, descEn: 'One jump down from a finished job, 45 m or higher. Spent when you jump. Buy as many as you like.', descEs: 'Un salto de bajada tras terminar el trabajo, desde 45 m o más. Se gasta al saltar. Compra los que quieras.' },
-  { id: 'rig', en: 'BASE rig', es: 'Equipo de salto', kg: 3.5, price: 2400, rank: 2, descEn: 'Your own canopy. Repacked in the van after every jump, free. Upgrades open it faster and glide further.', descEs: 'Tu propia vela. Se repliega en la furgoneta tras cada salto, gratis. Las mejoras la abren antes y planea más.',
+  { id: 'rig', en: 'BASE rig', es: 'Equipo de salto', kg: 3.5, price: 2400, rank: 2, upCost: [700, 1400], descEn: 'Your own canopy. Repacked in the van after every jump, free. Upgrades open it faster and glide further.', descEs: 'Tu propia vela. Se repliega en la furgoneta tras cada salto, gratis. Las mejoras la abren antes y planea más.',
     lv: [{ en: 'Opens in 0.8 s', es: 'Abre en 0,8 s' }, { en: 'Opens in 0.65 s, +10% glide', es: 'Abre en 0,65 s, +10% planeo' }, { en: 'Opens in 0.5 s, +20% glide, softer flare', es: 'Abre en 0,5 s, +20% planeo, frenada más suave' }] },
   { id: 'arrester', en: 'Cable grab', es: 'Anticaídas deslizante', kg: 1.5, price: 700, rank: 3, descEn: 'Rides the safety cable with you: no re-clipping while the cable is intact. Useless where it is cut.', descEs: 'Te sigue por el cable de seguridad: sin reanclar mientras el cable esté intacto. Inútil donde está cortado.' },
 ];
@@ -54,7 +55,7 @@ export const packCapacity = () => PACK_LV[gearLevel('pack') - 1];
 export const upgradeCost = (id: string): number | null => {
   const lv = gearLevel(id);
   if (id === 'pack') return lv >= 3 ? null : PACK_PRICE[lv];
-  const g = gearById(id); if (!g?.lv || lv >= 3) return null;
+  const g = gearById(id); if (!g?.lv || lv >= 3) return null; if (g.upCost) return g.upCost[lv - 1];
   return Math.round(Math.max(120, g.price) * 0.9 * lv);
 };
 

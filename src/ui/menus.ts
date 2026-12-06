@@ -1,6 +1,7 @@
 import { GEAR, PACK_LV, buyGear, gearById, gearKg, gearLevel, isOwned, packCapacity, packWeight, stock, upgradeCost, type Gear } from '../game/gear';
 import { TOWERS, towerById } from '../game/towers';
-import { MEDALS, RANKS, foundOn, hasMedal, milestones, rankName, rankOf, rankProgress, type LedgerLine, type MedalId } from '../game/career';
+import { MEDALS, RANKS, foundOn, hasMedal, rankName, rankOf, rankProgress, type LedgerLine, type MedalId } from '../game/career';
+import { ACHIEVEMENTS, CATS, achDesc, achDone, achLevel, achMax, achPaid, achTotal, tierName } from '../game/achievements';
 import { KINDS, contractDone, contractsFor, dailyContracts, type Contract } from '../game/contracts';
 import { PHOTO_GOALS } from '../game/photos';
 import { getLang, pick, t } from '../core/i18n';
@@ -10,7 +11,7 @@ import { B } from '../game/balance';
 import type { TowerSpec } from '../game/types';
 import type { BayItemInfo } from '../world/vanGear';
 
-export type Screen = 'van' | 'map' | 'loadout' | 'gearlist' | 'career' | 'logbook' | 'settings' | 'gallery' | 'debrief' | 'pause' | 'dead' | 'none';
+export type Screen = 'van' | 'map' | 'loadout' | 'gearlist' | 'achievements' | 'career' | 'logbook' | 'settings' | 'gallery' | 'debrief' | 'pause' | 'dead' | 'none';
 /** A thing to go and do: restore a tower (no contract) or run a contract on a restored one. */
 export interface Job { towerId: string; contract: Contract | null; }
 export interface DebriefData {
@@ -21,6 +22,7 @@ export interface MenuCallbacks {
   onStart: (job: Job) => void; onResumeClimb: () => void; onSetting: () => void; onReset: () => void;
   onResume: () => void; onAbandon: () => void; onRespawn: () => void; onToVan: () => void;
   /** Close the van during a job and get back to it. */ onCloseBay: () => void;
+  /** Something was bought or upgraded: achievements may follow. */ onPurchase: () => void;
 }
 
 const h = (html: string) => { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstElementChild as HTMLElement; };
@@ -49,7 +51,7 @@ export class Menus {
     const keepScroll = this.root.querySelector('.panel')?.scrollTop ?? 0;
     this.root.innerHTML = ''; const s = this.screen; if (s === 'none') return;
     const wrap = h(`<div class="screen ${s === 'van' ? 'left' : s === 'loadout' ? 'bay' : ''}"></div>`); this.root.appendChild(wrap);
-    ({ van: this.renderVan, map: this.renderMap, loadout: this.renderBay, gearlist: this.renderGearList, career: this.renderCareer, logbook: this.renderLogbook, settings: this.renderSettings,
+    ({ van: this.renderVan, map: this.renderMap, loadout: this.renderBay, gearlist: this.renderGearList, achievements: this.renderAchievements, career: this.renderCareer, logbook: this.renderLogbook, settings: this.renderSettings,
       gallery: this.renderGallery, debrief: this.renderDebrief, pause: this.renderPause, dead: this.renderDead } as Record<string, (w: HTMLElement) => void>)[s].call(this, wrap);
     const p = this.root.querySelector('.panel'); if (p && keepScroll) p.scrollTop = keepScroll;
   }
@@ -76,6 +78,7 @@ export class Menus {
     if (next) m.appendChild(this.btn(t('continue'), () => { this.sel = next.id; this.job = { towerId: next.id, contract: null }; this.show('loadout'); }, cp && cpTower ? '' : 'primary', `${next.name} · ${next.height} m`));
     m.appendChild(this.btn(pick('Network & contracts', 'Red y contratos'), () => this.show('map'), !next && !(cp && cpTower) ? 'primary' : '', open ? pick(`${open} today`, `${open} hoy`) : ''));
     m.appendChild(this.btn(pick('Career', 'Carrera'), () => this.show('career')));
+    m.appendChild(this.btn(pick('Achievements', 'Logros'), () => this.show('achievements'), '', `${achDone()}/${achTotal()}`));
     m.appendChild(this.btn(pick('Logbook', 'Bitácora'), () => this.show('logbook'), '', `${save.pages.length + save.fragments.length}`));
     m.appendChild(this.btn(t('gallery'), () => this.show('gallery'), '', `${save.photoGoals.length}/${PHOTO_GOALS.length}`));
     m.appendChild(this.btn(t('settings'), () => this.show('settings')));
@@ -262,12 +265,12 @@ export class Menus {
   }
   private toggleGear(gear: Gear, owned: boolean, on: boolean, locked: boolean) {
     if (gear.fixed || locked) return;
-    if (!owned) { if (!buyGear(gear.id)) return; if (!save.loadout.includes(gear.id)) save.loadout.push(gear.id); }
+    if (!owned) { if (!buyGear(gear.id)) return; if (!save.loadout.includes(gear.id)) save.loadout.push(gear.id); this.cb.onPurchase(); }
     else if (on) save.loadout = save.loadout.filter((x) => x !== gear.id); else save.loadout.push(gear.id);
     persist(); this.render();
   }
   private upgradeBtn(id: string, cost: number, next: string) {
-    const b = this.btn(`▲ ${pick('Upgrade', 'Mejorar')} · ${cost} ¢`, () => { if (save.credits < cost) return; save.credits -= cost; save.gearLv[id] = gearLevel(id) + 1; persist(); this.render(); }, 'small up', next);
+    const b = this.btn(`▲ ${pick('Upgrade', 'Mejorar')} · ${cost} ¢`, () => { if (save.credits < cost) return; save.credits -= cost; save.gearLv[id] = gearLevel(id) + 1; persist(); this.cb.onPurchase(); this.render(); }, 'small up', next);
     if (save.credits < cost) b.setAttribute('disabled', ''); return b;
   }
 
@@ -276,13 +279,29 @@ export class Menus {
     const st = save.stats; const r = rankOf(); const next = RANKS[r + 1];
     const p = h(`<div class="panel"><h2>${pick('Career', 'Carrera')}<span>${pick('Unit 4', 'Unidad 4')}</span></h2>
       ${this.rankBar()}<p class="sub">${next ? `${pick('Next rank', 'Siguiente rango')}: ${pick(next.en, next.es)} — ${B.rankXp[r + 1]} XP` : pick('Top rank reached.', 'Rango máximo alcanzado.')}</p>
-      <div class="stats mono"></div><h3>${pick('Milestones', 'Hitos')}</h3><div class="miles"></div></div>`);
+      <div class="stats mono"></div></div>`);
     w.appendChild(p);
     const cell = (label: string, v: string) => `<div><b>${v}</b><span>${label}</span></div>`;
     p.querySelector('.stats')!.innerHTML = cell(pick('metres climbed', 'metros escalados'), st.meters.toLocaleString()) + cell(pick('climbs', 'subidas'), `${st.climbs}`) + cell(pick('towers restored', 'torres restauradas'), `${Object.keys(save.completed).length}/${TOWERS.length}`)
       + cell(pick('contracts', 'contratos'), `${st.contracts}`) + cell(pick('anchors clipped', 'anclajes'), `${st.clips}`) + cell(pick('falls', 'caídas'), `${st.falls}`) + cell(pick('time on steel', 'tiempo en el acero'), fmtTime(st.seconds)) + cell(pick('photos', 'fotos'), `${st.photos}`);
-    const ml = p.querySelector('.miles')!;
-    for (const m of milestones()) ml.appendChild(h(`<div class="mile ${m.done ? 'on' : ''}"><span>${m.done ? '✓' : '○'} ${pick(m.en, m.es)}</span><span class="mono">${m.progress}</span></div>`));
+    p.appendChild(this.btn(`${pick('Achievements', 'Logros')} · ${achDone()}/${achTotal()}`, () => this.show('achievements'), 'small'));
+    p.appendChild(this.back());
+  }
+
+  // ---------- achievements ----------
+  private renderAchievements(w: HTMLElement) {
+    const p = h(`<div class="panel wide"><h2>${pick('Achievements', 'Logros')}<span>${achDone()}/${achTotal()} · ${pick('paid so far', 'cobrado hasta ahora')} ${achPaid().toLocaleString()} ¢</span></h2>
+      <p class="sub">${pick('Every tier pays more than the last: bronze, silver, gold.', 'Cada nivel paga más que el anterior: bronce, plata, oro.')}</p></div>`); w.appendChild(p);
+    for (const cat of CATS) {
+      p.appendChild(h(`<h3>${pick(cat.en, cat.es)}</h3>`)); const g = h('<div class="achs"></div>'); p.appendChild(g);
+      for (const a of ACHIEVEMENTS.filter((x) => x.cat === cat.id)) {
+        const lv = achLevel(a.id), max = achMax(a), done = lv >= max;
+        const pips = a.tiers ? `<div class="pips">${a.tiers.map((_, i) => `<i class="pip t${i} ${i < lv ? 'on' : ''}" title="${tierName(i)}"></i>`).join('')}</div>` : `<div class="pips"><i class="pip t2 ${done ? 'on' : ''}"></i></div>`;
+        const v = a.value?.() ?? 0; const goal = a.tiers?.[Math.min(lv, max - 1)] ?? 1;
+        const prog = a.tiers && !done ? `<div class="bar"><i style="width:${Math.min(100, (v / goal) * 100)}%"></i></div><span class="next">${Math.min(v, goal).toLocaleString()} / ${goal.toLocaleString()} → ${tierName(lv)} +${a.pay[lv][0]} ¢</span>` : !done ? `<span class="next">+${a.pay[0][0]} ¢ · +${a.pay[0][1]} XP</span>` : '';
+        g.appendChild(h(`<div class="ach ${done ? 'done' : ''}"><div class="top"><b>${pick(a.en, a.es)}</b>${pips}</div><p>${done && a.tiers ? pick('All tiers done', 'Todos los niveles hechos') : achDesc(a)}</p>${prog}</div>`));
+      }
+    }
     p.appendChild(this.back());
   }
 

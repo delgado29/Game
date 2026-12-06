@@ -15,4 +15,8 @@ export const B = {
   rankXp: [0, 250, 700, 1500, 3000],
   xp: { metre: 1, restore: 150, clean: 50, par: 50, medal: 40, page: 25, fragment: 40, photo: 40 },
   photoReward: 60, maxPhotos: 16,
+  /** Credit bonuses: share of the job's pay for a clean or under-par finish, flat pay for finds. */
+  cash: { clean: 0.15, par: 0.15, page: 30, fragment: 50 },
+  /** Extra pay on every job by rank, from Apprentice to Network chief. */
+  rankBonus: [0, 0.1, 0.2, 0.35, 0.5],
 } as const;

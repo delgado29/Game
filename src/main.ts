@@ -26,6 +26,8 @@ import type { RadioLine, TowerSpec } from './game/types';
 import { Hud } from './ui/hud';
 import { Touch } from './ui/touch';
 import { Menus, jobName, type Job, type Screen } from './ui/menus';
+import { Toasts } from './ui/toast';
+import { checkCounters, feat, unlockName, type Unlock } from './game/achievements';
 
 const VAN_POS = new THREE.Vector3(7, 0, 13);
 const VAN_YAW = Math.PI + 0.35;
@@ -37,7 +39,7 @@ const JUMP_LINES: RadioLine[] = [
 const FRAGMENT_IDS = TOWERS.flatMap((tw) => tw.collectibles.filter((c) => c.kind === 'fragment').map((c) => c.id));
 
 /** State of the climb in progress. */
-interface Run { job: Job; base: TowerSpec; ledger: Ledger; xpBefore: number; inspectTotal: number; inspected: number[]; }
+interface Run { job: Job; base: TowerSpec; ledger: Ledger; xpBefore: number; inspectTotal: number; inspected: number[]; /** Cut-cable ranges entered on the ladder this climb. */ inCut: Set<number>; stormJump: boolean; }
 
 class Game {
   renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); menuCam = new THREE.PerspectiveCamera(50, 1, 0.1, 9000);
@@ -46,7 +48,7 @@ class Game {
   /** 0 orbiting the van .. 1 looking into the open cargo bay. */ private bayT = 0;
   /** The van is open in the middle of a job. */ bayField = false;
   private camFrom = new THREE.Vector3(); private camLook = new THREE.Vector3(); private tmpA = new THREE.Vector3(); private tmpB = new THREE.Vector3(); tower!: Tower; climber!: Climber;
-  input: Input; hud: Hud; touch: Touch; menus: Menus; radio: Radio; tutorial = new Tutorial();
+  input: Input; hud: Hud; touch: Touch; menus: Menus; toasts: Toasts; radio: Radio; tutorial = new Tutorial();
   mode: 'menu' | 'climb' | 'debrief' = 'menu'; paused = false;
   /** The tower as it stands in the world right now (a contract may have changed its weather and light). */
   spec: TowerSpec = TOWERS[0];
@@ -67,7 +69,7 @@ class Game {
     this.van = makeVan(); this.van.group.position.copy(VAN_POS); this.van.group.rotation.y = VAN_YAW; this.scene.add(this.van.group);
     this.bay = new VanBay(GEAR.map((g) => g.id)); this.van.group.add(this.bay.group);
     this.bindBay(canvas);
-    this.hud = new Hud(ui); this.touch = new Touch(ui, this.input, canvas);
+    this.hud = new Hud(ui); this.touch = new Touch(ui, this.input, canvas); this.toasts = new Toasts(ui);
     this.radio = new Radio(this.hud, () => this.weather.radioDead > 0);
     this.touch.bindDir(() => (this.climber ? this.climber.reachDir : 1), () => { if (this.climber && this.climber.reachDir !== 0) this.climber.reachDir = this.climber.reachDir > 0 ? -1 : 1; });
     this.menus = new Menus(ui, {
@@ -75,7 +77,7 @@ class Game {
       onSetting: () => this.applySettings(), onReset: () => { resetSave(); this.applySettings(); this.loadTower(TOWERS[0]); },
       onResume: () => this.resume(), onAbandon: () => this.endClimb(false),
       onRespawn: () => { this.climber.respawn(); this.deadShown = false; this.menus.show('none'); this.resume(); },
-      onToVan: () => this.toMenu(), onCloseBay: () => this.closeBay(),
+      onToVan: () => this.toMenu(), onCloseBay: () => this.closeBay(), onPurchase: () => this.payUnlocks(checkCounters()),
     });
     this.checkUnlocks();
     this.loadTower(this.nextTower());
@@ -89,6 +91,7 @@ class Game {
       if (document.hidden) { if (this.mode === 'climb' && !this.paused && !this.bayField && this.climber.state !== 'dead') this.pause(); audio.suspend(); }
       else { audio.resume(); this.clock.getDelta(); }
     });
+    this.weather.onStrike = (strike) => { if (this.mode === 'climb' && strike.dist < 450) this.payUnlocks([feat('nearStrike')]); };
     canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
     canvas.addEventListener('webglcontextrestored', () => { this.post.setQuality(this.quality); this.resize(); });
     this.menus.show('van'); this.hud.show(false); audio.music(true, 0.8);
@@ -132,7 +135,7 @@ class Game {
     c.setPerks(buildPerks(save.loadout)); c.setComfort(save.fov, save.reduceMotion); c.tapGrip = save.tapGrip;
     c.reachDir = this.input.isTouch ? 1 : 0;
     c.txSteps = ct ? contractSteps(ct) : ['rOpen', base.requires.includes('battery') ? 'rBattery' : 'rFuse', 'rFeed', 'rTune'];
-    const run: Run = this.run = { job, base, ledger: new Ledger(), xpBefore: save.xp, inspectTotal: 0, inspected: resume?.inspected.slice() ?? [] };
+    const run: Run = this.run = { job, base, ledger: new Ledger(), xpBefore: save.xp, inspectTotal: 0, inspected: resume?.inspected.slice() ?? [], inCut: new Set(), stormJump: false };
     // things still to find on this tower
     const taken = new Set<string>();
     for (const col of base.collectibles) {
@@ -212,7 +215,17 @@ class Game {
   resume() { this.paused = false; this.menus.show('none'); if (this.mode === 'climb' && !this.input.isTouch) this.input.requestLock(); }
 
   /** Pays out immediately and records the line for the debrief. */
-  private award(en: string, es: string, xp: number, credits = 0) { this.run?.ledger.add(en, es, xp, credits); save.xp += xp; save.credits += credits; }
+  private award(en: string, es: string, xp: number, credits = 0) { this.run?.ledger.add(en, es, xp, credits); save.xp += xp; save.credits += credits; save.stats.earned += credits; }
+  /** Pays achievements as they unlock: into the run's ledger when climbing, with a notice either way. */
+  payUnlocks(list: (Unlock | null)[]) {
+    for (const u of list) {
+      if (!u) continue; const name = unlockName(u);
+      this.award(`Achievement: ${name}`, `Logro: ${name}`, u.xp, u.credits);
+      this.toasts.show(`◆ ${name}`, `+${u.credits} ¢ · +${u.xp} XP`); audio.powerUp();
+    }
+    // paying can itself cross a threshold (total credits earned)
+    if (list.some(Boolean)) { const more = checkCounters(); if (more.length) this.payUnlocks(more); else persist(); }
+  }
   /** Relay 71 appears once its signal has been pieced together. */
   private checkUnlocks(): string[] {
     const out: string[] = [];
@@ -234,10 +247,16 @@ class Game {
         const pay = contractDone(ct) ? 0 : late ? Math.round(ct.reward * 0.4) : ct.reward;
         this.award(`${k.en}${late ? ' (late)' : ''}`, `${k.es}${late ? ' (tarde)' : ''}`, late ? Math.round(ct.xp * 0.5) : ct.xp, pay); markDone(ct); st.contracts++;
       }
-      if (c.falls === 0) { this.award('No falls', 'Sin caídas', B.xp.clean); give('clean'); }
-      if (c.elapsed <= base.par) give('par');
+      const jobPay = run.ledger.lines.at(-1)?.credits ?? 0;
+      if (c.falls === 0) { this.award('No falls', 'Sin caídas', B.xp.clean, Math.round(jobPay * B.cash.clean)); give('clean'); }
+      if (c.elapsed <= base.par) { this.award('Under par', 'Bajo par', B.xp.par, Math.round(jobPay * B.cash.par)); give('par'); }
+      if (c.elapsed <= base.par / 2) this.payUnlocks([feat('quick')]);
+      if (ct?.kind === 'night') this.payUnlocks([feat('nightShift')]);
       if (foundOn(base.id).all) give('found');
       for (const m of medals) { const md = MEDALS.find((x) => x.id === m)!; this.award(`Medal: ${md.en}`, `Medalla: ${md.es}`, B.xp.medal); }
+      // the rank bonus multiplies everything this job paid so far (not the achievements that follow)
+      const mult = B.rankBonus[rankOf(run.xpBefore)]; const earnedHere = run.ledger.lines.filter((l) => !l.en.startsWith('Achievement:')).reduce((s, l) => s + l.credits, 0);
+      if (mult > 0 && earnedHere > 0) this.award(`Rank bonus +${Math.round(mult * 100)}%`, `Bono de rango +${Math.round(mult * 100)}%`, 0, Math.round(earnedHere * mult));
       const prev = save.completed[base.id]; save.completed[base.id] = { time: c.elapsed, falls: c.falls, best: prev ? Math.min(prev.best, c.elapsed) : c.elapsed };
       if (!ct && base.unlocks && !save.unlocked.includes(base.unlocks)) { save.unlocked.push(base.unlocks); unlocks.push(`${t('newTower')}: ${towerById(base.unlocks).name}`); }
       unlocks.push(...this.checkUnlocks());
@@ -247,6 +266,7 @@ class Game {
         for (const k of kinds) unlocks.push(`${pick('New contract type', 'Nuevo tipo de contrato')}: ${pick(KINDS[k].en, KINDS[k].es)}`);
       }
     }
+    this.payUnlocks(checkCounters());
     save.checkpoint = null; persist();
     this.input.releaseLock(); this.paused = false; this.hud.show(false); this.touch.show(false); this.hud.hideRadio(); this.tutorial.stop();
     if (success) {
@@ -267,7 +287,8 @@ class Game {
     switch (e) {
       case 'clipped': this.radio.fire('clipped'); break;
       case 'firstPlatform': this.radio.fire('firstPlatform'); break;
-      case 'stepOnTop': this.radio.fire('stepOnTop'); break;
+      case 'stepOnTop': this.radio.fire('stepOnTop'); if (c.perks.weight >= 9.5) this.payUnlocks([feat('heavyTop')]); break;
+      case 'caught': this.payUnlocks([feat('firstCatch')]); break;
       case 'cut': this.radio.fire('cut'); break;
       case 'ice': this.radio.fire('ice'); break;
       case 'platform':
@@ -286,8 +307,13 @@ class Game {
       case 'jump':
         save.stats.jumps++;
         if (d === 'reserve') { save.consumables.chute = Math.max(0, stock('chute') - 1); if (!stock('chute')) save.loadout = save.loadout.filter((x) => x !== 'chute'); }
-        c.perks.chute = buildPerks(save.loadout).chute; persist(); this.radio.fire('jump'); break;
-      case 'touchdown': { const td = d as { landing: string }; if (td.landing === 'clean') save.stats.cleanLandings++; persist(); this.radio.fire('chuteLand'); break; }
+        c.perks.chute = buildPerks(save.loadout).chute; run.stormJump = this.weather.cur.storm > 0.5; persist(); this.radio.fire('jump'); this.payUnlocks(checkCounters()); break;
+      case 'touchdown': {
+        const td = d as { landing: string; dist: number }; if (td.landing === 'clean') save.stats.cleanLandings++;
+        this.radio.fire('chuteLand');
+        this.payUnlocks([run.stormJump ? feat('stormJump') : null, td.landing === 'clean' && td.dist < 6 ? feat('bullseye') : null, ...checkCounters()]);
+        persist(); break;
+      }
       case 'photo': this.photoRequested = true; break;
       default: break;
     }
@@ -303,17 +329,17 @@ class Game {
       const col = run.base.collectibles.find((x) => x.id === pt.id); if (!col) return;
       if (col.kind === 'page') {
         if (!save.pages.includes(col.id)) save.pages.push(col.id);
-        this.award('Logbook page', 'Página de bitácora', B.xp.page);
+        this.award('Logbook page', 'Página de bitácora', B.xp.page, B.cash.page);
         const text = pick(col.en ?? '', col.es ?? ''); this.hud.note(pick(col.titleEn ?? '', col.titleEs ?? ''), text, 5 + text.split(' ').length * 0.42);
       } else {
         if (!save.fragments.includes(col.id)) save.fragments.push(col.id);
-        this.award('Signal fragment', 'Fragmento de señal', B.xp.fragment);
+        this.award('Signal fragment', 'Fragmento de señal', B.xp.fragment, B.cash.fragment);
         const have = FRAGMENT_IDS.filter((id) => save.fragments.includes(id)).length;
         c.note(`✓ ${pick('Fragment captured', 'Fragmento capturado')} ${have}/${FRAGMENT_IDS.length}`, 3);
         if (have === FRAGMENT_IDS.length) this.hud.note(pick('ANALYZER', 'ANALIZADOR'), pick('All four fragments fit together. The signal has a source: Relay 71.', 'Los cuatro fragmentos encajan. La señal tiene un origen: Relé 71.'), 8);
       }
     }
-    persist();
+    this.payUnlocks(checkCounters()); persist();
   }
   private photoCtx(): PhotoCtx {
     const c = this.climber; const cam = c.camera; const p = cam.position; const fwd = cam.getWorldDirection(new THREE.Vector3());
@@ -333,7 +359,7 @@ class Game {
     const goal = matchGoal(this.photoCtx(), save.photoGoals); let tag: string | undefined;
     if (goal) { save.photoGoals.push(goal.id); tag = pick(goal.en, goal.es); this.award(`Photo assignment: ${goal.en}`, `Encargo fotográfico: ${goal.es}`, B.xp.photo, B.photoReward); }
     try { save.photos.push({ src: cv.toDataURL('image/jpeg', 0.72), tag }); if (save.photos.length > B.maxPhotos) save.photos.shift(); } catch { /* canvas tainted */ }
-    save.stats.photos++; persist();
+    save.stats.photos++; this.payUnlocks(checkCounters()); persist();
     if (goal) this.climber.note(`✓ ${pick('Assignment', 'Encargo')}: ${tag}`, 3); else this.climber.say('photoSaved', 1.5);
     audio.click();
   }
@@ -366,6 +392,10 @@ class Game {
       if (!c.descending) this.radio.fire('alt', c.altitude); else this.radio.fire('descentAlt', c.altitude);
       if (this.spec.sabotaged && !this.run?.job.contract && c.altitude > this.spec.height * 0.83) this.radio.fire('strange');
       this.radio.update(dt);
+      if (this.run && c.onLadder) this.spec.cutAnchors.forEach(([a, b], i) => {
+        if (c.chest > a + 0.5 && c.chest < b) this.run!.inCut.add(i);
+        else if (c.chest >= b && this.run!.inCut.has(i)) { this.run!.inCut.delete(i); this.payUnlocks([feat('cutCross')]); }
+      });
       if (c.state === 'dead' && !this.deadShown && c.deadT > 1.4) { this.deadShown = true; this.menus.show('dead'); this.input.releaseLock(); }
       const limit = this.run?.job.contract?.timeLimit; const left = limit !== undefined ? limit - c.elapsed : 0;
       const airHint = c.airborne && save.stats.jumps <= 2 ? (c.state === 'freefall' ? t('tutJump') : t(this.input.isTouch ? 'tutSteerT' : 'tutSteerK')) : '';
@@ -406,7 +436,7 @@ const game = new Game();
   /** Deterministic probes: no wind, no gusts, no storm. */
   calm: () => { game.weather.setTarget({ cloud: 0.3, rain: 0, wind: 0, storm: 0 }, 1); game.weather.calm(); },
   jobName,
-  bayClick: (id: string | null) => game.menus.bayClick(id), openBay: () => game.openBay(), closeBay: () => game.closeBay(),
+  bayClick: (id: string | null) => game.menus.bayClick(id), achievements: () => ({ ...save.achievements }), checkAch: () => game.payUnlocks(checkCounters()), openBay: () => game.openBay(), closeBay: () => game.closeBay(),
   /** Never ask for pointer lock (headless tests). */
   noLock: () => { game.input.lockEnabled = false; },
 };

@@ -27,7 +27,10 @@ npm run build      # static site in dist/
 | Left hand grip | hold left mouse button or Q | hold **L** |
 | Right hand grip | hold right mouse button or E | hold **R** |
 | Clip lanyard to nearest anchor | Space | **CLIP** |
-| Grab ladder · step onto platform · repair (hold) · enter van | F | **ACT** |
+| Grab ladder · step onto platform · repair (hold) · open or enter the van · jump from a railing | F | **ACT** |
+| Open the canopy (freefall) | any mouse button, Space or F | **L**, **R** or **CLIP** |
+| Canopy brakes: turn, or both to flare | hold left / right mouse button | hold **L** / **R** |
+| Canopy: dive / half brakes / turn | W / S / A, D | left stick |
 | Rest and look around (on a platform) | V | **REST** |
 | Take a photo (needs the camera) | C | **PHOTO** |
 | Pause | Esc | ≡ |
@@ -42,18 +45,28 @@ npm run build      # static site in dist/
 - **Repair.** At the top, hold F through the steps: open the panel, replace the fuse (or install the battery pack), reconnect the feed, tune the carrier. Then the town below lights up, one window at a time, and the weather turns.
 - **Descent.** Getting down is half the job. Reach the van to finish and get paid.
 
+## The van
+
+The van is home base and inventory. Preparing a job opens its rear doors: every piece of gear sits on the shelves as a 3D model, and clicking or tapping it packs it beside your backpack on the cargo floor (click again to leave it). Shop items sit translucent with a price tag, rank-locked ones under a tarp. During a job, walk behind the van and press F to open it again, for instance to fetch a forgotten battery. 'View as list' shows the same inventory as cards.
+
 ## Gear and weight
 
-The pack starts at 8 kg and can be upgraded to 10. Everything has a weight and an effect: gloves, a longer lanyard, a weather radio that warns of gusts earlier, a signal analyzer, a camera, a scout drone, water and gels, the heavy battery pack some towers need, a headlamp for night work, and a cable grab that rides the safety cable so you never re-clip while the cable is intact. Several items upgrade through three levels. Higher ranks unlock more of the shop.
+The pack starts at 8 kg and can be upgraded to 10. Everything has a weight and an effect: gloves, a longer lanyard, a weather radio that warns of gusts earlier, a signal analyzer, a camera, a scout drone, water and gels, the heavy battery pack some towers need, a headlamp for night work, a cable grab that rides the safety cable so you never re-clip while the cable is intact, and parachutes: single-use reserves bought by the unit, or your own BASE rig, repacked free after every jump. Several items upgrade through three levels. Higher ranks unlock more of the shop.
+
+## Parachute
+
+Once the job is done, any platform railing at 45 m or higher lets you jump instead of climbing down. In freefall, any grip opens the canopy; hit the ground without one and the climb is over. Under canopy each grip pulls its brake and turns that way (the stick or WASD steer too), W dives, and both brakes together flare: hold them just before touchdown. Hold them too long and the wing stalls. Landings are clean, hard, brutal, into a tree, or fatal, depending on how fast you meet the ground and how steep it is. Wind and gusts push you around, so a storm jump is a gamble.
 
 ## Reasons to keep climbing
 
+- **Achievements.** 44 tiers across climbing, work, parachute, secrets and feats. Counters go bronze, silver, gold, and each tier pays more than the last. They show in the van with progress to the next tier.
+- **Bonuses.** A clean finish and an under-par finish pay credits on top of the job, finds pay a little, and a rank bonus (up to +50% at Network chief) multiplies every job's pay.
 - **Career.** Every job pays XP: new height on a tower, the restoration itself, clean climbs, contracts, finds, medals. Five ranks, from Apprentice to Network chief, unlock gear and contract types.
 - **Medals.** Each tower has four: Restored, No falls, Under par, All found.
 - **Contracts.** A restored tower offers routine maintenance at any time, plus three daily contracts across the network: structural inspections, express call-outs against the clock, heavy hauls, storm work and night shifts.
 - **Secrets.** Logbook pages left by the crew that climbed before you, and stray signal fragments that only the analyzer can capture. Together they explain what is shutting the network down.
 - **Photo assignments.** Eight shots that pay when you take them: golden hour, the town lit up, a lightning strike, the flock from above, and more.
-- **The van** keeps it all: the network map and contract board, your career record and milestones, the logbook and the gallery.
+- **The van** keeps it all: the network map and contract board, your career record, achievements, the logbook and the gallery.
 
 Progress saves on every platform, so a closed tab or a dead battery costs nothing: the van offers to resume the climb.
 
@@ -91,8 +104,10 @@ src/main.ts             orchestration: jobs, rewards, events, photos, frame loop
 src/core/               input, WebAudio synth, save (v2, migrating), i18n (EN/ES), quality tiers, haptics, math
 src/world/              sky, weather, terrain + town, tower generator, props, post-processing
 src/climb/climber.ts    first-person climber: grip, lanyard, cable grab, stamina, falls, hazards, hold-to-work, rest
-src/game/               towers, gear and perks, career, contracts, photo assignments, radio queue, tutorial, balance
-src/ui/                 HUD, menus (van, map, loadout, career, logbook, gallery, settings, debrief), touch, styles
+src/climb/canopy.ts     parachute canopy: cells, suspension and brake lines
+src/world/vanGear.ts    the van's cargo bay: shelving, a 3D piece per item, picking and pack animation
+src/game/               towers, gear and perks, career, achievements, contracts, photo assignments, radio queue, tutorial, balance
+src/ui/                 HUD, toasts, menus (van, cargo bay, map, career, achievements, logbook, gallery, settings, debrief), touch, styles
 ```
 
 `npm run smoke` writes screenshots to `shots/`. Add `?q=low`, `?q=medium` or `?q=high` to the URL to force a graphics tier.
