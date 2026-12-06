@@ -8,7 +8,7 @@ import { clamp, damp, fmtTime, rng } from './core/math';
 import { AutoScaler, resolveQuality, type Quality } from './core/quality';
 import { Sky } from './world/sky';
 import { Weather } from './world/weather';
-import { Terrain, TOWN } from './world/terrain';
+import { Terrain } from './world/terrain';
 import { Tower, type WorkPoint } from './world/tower';
 import { Post } from './world/post';
 import { Birds, makeVan, castShadows, type Van } from './world/props';
@@ -44,7 +44,7 @@ interface Run { job: Job; base: TowerSpec; ledger: Ledger; xpBefore: number; ins
 class Game {
   renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); menuCam = new THREE.PerspectiveCamera(50, 1, 0.1, 9000);
   quality: Quality; post: Post; private scaler = new AutoScaler();
-  sky: Sky; weather: Weather; terrain: Terrain; birds: Birds; van: Van; bay: VanBay;
+  sky: Sky; weather: Weather; terrain!: Terrain; private terrains = new Map<string, Terrain>(); birds: Birds; van: Van; bay: VanBay;
   /** 0 orbiting the van .. 1 looking into the open cargo bay. */ private bayT = 0;
   /** The van is open in the middle of a job. */ bayField = false;
   private camFrom = new THREE.Vector3(); private camLook = new THREE.Vector3(); private tmpA = new THREE.Vector3(); private tmpB = new THREE.Vector3(); tower!: Tower; climber!: Climber;
@@ -66,7 +66,7 @@ class Game {
     this.input = new Input(canvas); if (this.input.isTouch) ui.classList.add('touch');
     this.quality = resolveQuality(save.quality, this.input.isTouch);
     this.post = new Post(this.renderer, this.scene, this.quality);
-    this.sky = new Sky(this.scene); this.weather = new Weather(this.scene, this.sky); this.terrain = new Terrain(this.scene); this.birds = new Birds(this.scene);
+    this.sky = new Sky(this.scene); this.weather = new Weather(this.scene, this.sky); this.birds = new Birds(this.scene);
     this.applyShadows();
     this.van = makeVan(); castShadows(this.van.group, true); this.van.group.position.copy(VAN_POS); this.van.group.rotation.y = VAN_YAW; this.scene.add(this.van.group);
     this.bay = new VanBay(GEAR.map((g) => g.id)); this.van.group.add(this.bay.group);
@@ -84,7 +84,6 @@ class Game {
     this.checkUnlocks();
     this.loadTower(this.nextTower());
     this.applySettings();
-    this.terrain.applyLit(save.completed['pinegrove'] ? 1 : 0);
     this.input.lockChanged((locked) => { if (this.mode === 'climb' && !locked && !this.paused && !this.bayField && this.climber.state !== 'dead') this.pause(); });
     addEventListener('resize', () => this.resize()); this.resize();
     const unlock = () => audio.unlock(); addEventListener('pointerdown', unlock, { passive: true }); addEventListener('keydown', unlock);
@@ -118,6 +117,13 @@ class Game {
     this.renderer.shadowMap.enabled = on; this.sky.setShadows(this.quality.shadows);
     if (changed) this.scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true; });
   }
+  /** Each tower has its own landscape, built the first time it is visited and kept for later. */
+  private useSite(spec: TowerSpec) {
+    let t = this.terrains.get(spec.id);
+    if (!t) { t = new Terrain(this.scene, spec.site, this.quality); this.terrains.set(spec.id, t); }
+    if (this.terrain && this.terrain !== t) this.terrain.setVisible(false);
+    t.setVisible(true); this.terrain = t; this.litAnim = -1; t.lit = save.completed[spec.id] ? 1 : 0; t.applyLit(t.lit);
+  }
   applySettings() {
     setLang(save.lang); audio.setEnabled(save.sound); this.hud.relabel(); this.touch.relabel();
     this.touch.setLefty(save.leftHanded); document.getElementById('ui')!.classList.toggle('lefty', save.leftHanded);
@@ -130,6 +136,7 @@ class Game {
   // ---------- jobs ----------
   loadTower(spec: TowerSpec) {
     if (this.tower) this.scene.remove(this.tower.group); if (this.climber) this.climber.dispose();
+    this.useSite(spec);
     this.spec = spec; this.tower = new Tower(spec); castShadows(this.tower.group, true); this.scene.add(this.tower.group);
     this.climber = new Climber(this.scene, this.tower, this.weather, this.input, VAN_POS, VAN_YAW); this.climber.on((e, d) => this.onClimb(e, d));
     this.climber.groundAt = this.terrain.heightAt; this.climber.treeAt = (x, z) => this.terrain.treeAt(x, z); this.climber.reset();
@@ -287,7 +294,6 @@ class Game {
   toMenu() {
     this.mode = 'menu'; this.paused = false; this.menuT = 0; this.loadTower(this.nextTower());
     this.hud.show(false); this.touch.show(false); this.menus.show('van'); audio.music(true, 0.8);
-    this.terrain.applyLit(save.completed['pinegrove'] ? 1 : 0);
   }
 
   // ---------- events ----------
@@ -355,7 +361,7 @@ class Game {
     const dir = (x: number, y: number, z: number) => new THREE.Vector3(x - p.x, y - p.y, z - p.z).normalize();
     return {
       alt: c.altitude, towerHeight: this.spec.height, sunElev: this.sky.sunElev, fwd, sunDir: this.sky.sunDir,
-      toTown: dir(TOWN.x, this.terrain.heightAt(TOWN.x, TOWN.z), TOWN.z), townLit: this.terrain.lit,
+      toTown: dir(this.terrain.town.x, this.terrain.town.y, this.terrain.town.z), townLit: this.terrain.lit,
       toVan: dir(VAN_POS.x, 1, VAN_POS.z), toBirds: dir(this.birds.center.x, this.birds.center.y, this.birds.center.z), birdsBelow: p.y > this.birds.center.y + 6,
       flash: this.weather.flash, resting: c.state === 'rest', inCut: c.onLadder && this.spec.cutAnchors.some(([a, b]) => c.chest > a - 1.5 && c.chest < b + 1.5), aboveClouds: false,
     };
@@ -419,7 +425,8 @@ class Game {
     const camPos = (cam as THREE.PerspectiveCamera).position; const climbing = this.mode === 'climb';
     this.weather.update(dt, camPos, climbing ? c.altitude : 0);
     if (climbing) this.sky.shadowFocus.copy(c.pos); else this.sky.shadowFocus.set(3.5, 0, 6.5);
-    this.sky.update(dt, camPos, this.weather.cur.rain); this.tower.update(dt, this.weather.cur.rain); this.birds.update(dt);
+    this.sky.update(dt, camPos, this.weather.cur.rain); this.tower.update(dt, this.weather.cur.rain);
+    this.terrain.update(dt, this.weather.windSpeed, this.weather.windDir, this.sky.fog.color, this.sky.night); this.birds.update(dt);
     if (this.litAnim >= 0) {
       this.litAnim += dt / 9; this.terrain.lit = clamp(this.litAnim, 0, 1); this.terrain.applyLit(this.terrain.lit);
       if (this.litAnim >= 1) { this.litAnim = -1; audio.music(true, 0.5); }

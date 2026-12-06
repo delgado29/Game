@@ -202,6 +202,8 @@ await page.locator('.card.fixed .btn.up').first().click();
 st = await ev(() => window.SIGNAL.save.gearLv.pack); assert(st === 2 && (await page.locator('.weight').innerText()).includes('/ 9 kg'), 'pack upgrade raises capacity to 9 kg'); await snap('loadout-upgrades');
 await ev(() => { const s = window.SIGNAL.save; s.owned.push('arrester', 'analyzer'); });
 await startJob('blackridge', null, ['harness', 'tools', 'battery', 'arrester']);
+st = await ev(() => { const g = window.SIGNAL.game; const pg = g.terrains.get('pinegrove'), br = g.terrains.get('blackridge'); window.__pgT = pg; return { n: g.terrains.size, cur: g.terrain === br, pgVis: pg.group.visible, dh: Math.abs(pg.heightAt(300, -300) - br.heightAt(300, -300)), tree: (() => { for (let x = -600; x < 600; x += 3) for (let z = -600; z < 600; z += 3) if (br.treeAt(x, z)) return true; return false; })() }; });
+assert(st.n === 2 && st.cur && !st.pgVis && st.dh > 5 && st.tree, `Black Ridge has its own landscape (${JSON.stringify(st)})`);
 await ev(() => { window.SIGNAL.teleport(60); window.SIGNAL.sim(0.1); });
 r = await climbTo(68); st = await state(); assert(r.done && st.anchor === null && st.prot === 'arrester', 'cable grab: 8 m without re-clipping'); st = await ev(() => window.SIGNAL.climber.lanyard.mode); assert(st === 'grab', `rope grab rides the cable (${st})`);
 await ev(() => { for (const h of window.SIGNAL.climber.hands) h.rung = null; }); await sim(1.2);
@@ -212,6 +214,7 @@ await ev(() => window.SIGNAL.game.endClimb(false));
 // ---------- parachute ----------
 await ev(() => { const s = window.SIGNAL.save; s.consumables.chute = 1; });
 await startJob('pinegrove', { id: 'standing:pinegrove:maintenance', kind: 'maintenance', towerId: 'pinegrove', daily: false, reward: 90, xp: 30 }, ['harness', 'tools', 'chute']);
+assert(await ev(() => window.SIGNAL.game.terrain === window.__pgT && window.__pgT.group.visible && !window.SIGNAL.game.terrains.get('blackridge').group.visible), 'returning to Pinegrove reuses its landscape');
 const edge = async (y) => { await onto(y); await ev(() => { const c = window.SIGNAL.climber; const p = c.tower.platforms[c.lastPlatform]; c.pos.set(-(p.hw + 0.75), c.pos.y, 0); window.SIGNAL.sim(0.05); }); return ev(() => window.SIGNAL.climber.prompt); };
 st = await edge(90); assert(!/Jump|Saltar/.test(st), `no jump before the job is done (${st})`);
 await ev(() => window.SIGNAL.climber.completeJob());
@@ -225,9 +228,9 @@ st = await ev(() => ({ state: window.SIGNAL.climber.state, open: window.SIGNAL.c
 st = await ev(() => { const S = window.SIGNAL, c = S.climber; for (let i = 0; i < 900 && c.state === 'canopy'; i++) { if (c.agl < 4) { S.press('gripL'); S.press('gripR'); } S.sim(0.05); } S.release('gripL'); S.release('gripR'); S.sim(0.05); return { state: c.state, landing: c.lastLanding, prompt: c.prompt }; });
 assert(st.state === 'ground' && st.landing !== null, `canopy flight ends on the ground (${st.landing})`); await snap('landed');
 // a landing into a tree crown
-st = await ev(() => { const S = window.SIGNAL, c = S.climber, T = S.game.terrain; let at = null; for (let x = -300; x < 300 && !at; x += 3) for (let z = -300; z < 300 && !at; z += 3) if (Math.hypot(x, z) > 60 && T.treeAt(x, z)) at = [x, z];
-  c.state = 'canopy'; c.openT = 1; c.jumpChute = 'rig'; c.pos.set(at[0], T.heightAt(at[0], at[1]) + 1.5, at[1]); c.air.set(0, -2, 0); S.sim(1); return { landing: c.lastLanding, state: c.state }; });
-assert(st.landing === 'tree' && st.state === 'ground', 'landing in the trees is a tree landing');
+st = await ev(() => { const S = window.SIGNAL, c = S.climber, T = S.game.terrain; let at = null; for (let x = -300; x < 300 && !at; x += 3) for (let z = -300; z < 300 && !at; z += 3) if (Math.hypot(x, z) > 60 && [[0, 0], [1.6, 0], [-1.6, 0], [0, 1.6], [0, -1.6]].every(([dx, dz]) => T.treeAt(x + dx, z + dz))) at = [x, z];
+  c.state = 'canopy'; c.openT = 1; c.jumpChute = 'rig'; c.pos.set(at[0], T.heightAt(at[0], at[1]) + 0.05, at[1]); c.air.set(0, -4, 0); S.sim(0.2); return { landing: c.lastLanding, state: c.state, at, pos: c.pos.toArray().map((v) => +v.toFixed(1)), tree: T.treeAt(c.pos.x, c.pos.z), id: S.game.spec.id }; });
+assert(st.landing === 'tree' && st.state === 'ground', `landing in the trees is a tree landing (${JSON.stringify(st)})`);
 // not pulling is fatal
 await ev(() => { const S = window.SIGNAL, c = S.climber; c.state = 'freefall'; c.pos.set(-60, S.game.terrain.heightAt(-60, 0) + 70, 0); c.air.set(0, 0, 0); S.sim(6); });
 st = await ev(() => window.SIGNAL.climber.state); assert(st === 'dead', 'not pulling the canopy is fatal');

@@ -23,6 +23,7 @@ export const TOWERS: TowerSpec[] = [
       { at: 'landed', who: 'dispatch', en: 'Unit four is on the ground. Payment is in. Get in the van and dry off; there is a strange one on the ridge we need to talk about.', es: 'Unidad cuatro en tierra. Pago hecho. Métete en la furgoneta y sécate; hay una rara en la cresta de la que tenemos que hablar.' },
     ],
     reward: 400, requires: ['tools'], unlocks: 'blackridge', sabotaged: false, par: 600, map: { x: 150, y: 262 },
+    site: { seed: 7, shape: 'ridge', relief: 1, treeLine: 150, forest: 1, palette: 'forest', settlement: { kind: 'town', x: 90, z: -760, r: 260, y: -64 }, lake: { x: -420, z: -520, r: 150 } },
     collectibles: [
       { id: 'pg-p1', kind: 'page', platform: 0, corner: 1, titleEn: 'Unit 2 log — Pinegrove, 30 m', titleEs: 'Bitácora Unidad 2 — Pinegrove, 30 m',
         en: 'Routine maintenance. The main fuse did not burn out: it tripped on a surge that came in through the antenna, not the mains. Dispatch says that is impossible. — R.',
@@ -60,6 +61,7 @@ export const TOWERS: TowerSpec[] = [
       { at: 'landed', who: 'dispatch', en: 'You are down. You are down. Whoever cut that cable is going to hear that mast broadcasting from a hundred kilometres away. Good.', es: 'Estás abajo. Estás abajo. Quien cortó ese cable va a oír ese mástil emitiendo desde cien kilómetros. Bien.' },
     ],
     reward: 900, requires: ['tools', 'battery'], sabotaged: true, par: 1500, map: { x: 322, y: 158 },
+    site: { seed: 23, shape: 'ridge', relief: 1.45, crest: 85, treeLine: 125, snowLine: 165, forest: 0.85, palette: 'dark', settlement: { kind: 'siding', x: -260, z: -700, r: 150, y: -95 }, rail: -700 },
     collectibles: [
       { id: 'br-p1', kind: 'page', platform: 0, corner: 2, titleEn: 'Unit 2 log — Black Ridge, 36 m', titleEs: 'Bitácora Unidad 2 — Black Ridge, 36 m',
         en: 'Came up to see why Black Ridge dropped. The junction boxes are arcing on a cycle. That is not a fault, it is an order. Something tells this tower to shut down, and the tower obeys in jolts. — R.',
