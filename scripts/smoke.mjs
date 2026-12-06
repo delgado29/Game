@@ -107,8 +107,11 @@ await ev(() => { const S = window.SIGNAL, c = S.climber; S.calm(); c.pos.set(0, 
 st = await ev(() => ({ state: window.SIGNAL.climber.state, grip: window.SIGNAL.climber.gripping })); assert(st.state === 'ladder' && st.grip === 2, 'mounted the ladder with both hands');
 let r = await climbTo(12); assert(r.done, `climbed to ${r.y.toFixed(1)} m clipped`); await snap('climb-12m');
 st = await ev(() => ({ anchor: window.SIGNAL.climber.anchor, tut: window.SIGNAL.game.tutorial.step })); assert(st.anchor !== null, 'clipped to an anchor'); assert(st.tut >= 4, `tutorial follows the climb (step ${st.tut})`);
+st = await ev(() => { const L = window.SIGNAL.climber.lanyard; return { vis: L.group.visible, mode: L.mode }; }); assert(st.vis && st.mode === 'clip', `lanyard drawn to the anchor (${st.mode})`);
 await ev(() => { for (const h of window.SIGNAL.climber.hands) h.rung = null; }); await sim(1.5);
 st = await state(); assert(st.state === 'ladder' && st.falls === 1, `harness caught the fall (${st.state}, falls=${st.falls}, y=${st.y.toFixed(1)})`); await snap('caught');
+st = await ev(() => { const c = window.SIGNAL.climber; return { f: c.leashFrac, amber: c.lanyard.amber, t: c.lanyard.tension }; }); assert(st.f < 0.8 ? !st.amber : st.amber, `lanyard turns amber near its limit (frac ${st.f.toFixed(2)}, amber ${st.amber})`);
+st = await ev(() => { const S = window.SIGNAL, c = S.climber; const a = c.anchor; c.anchor = null; S.sim(0.05); const off = c.lanyard.group.visible; c.anchor = a; S.sim(0.05); return { off, on: c.lanyard.group.visible }; }); assert(!st.off && st.on, 'lanyard hidden when unclipped');
 r = await climbTo(30); assert(r.done, `reached the first platform height (${r.y.toFixed(1)})`);
 await tap('act'); st = await state(); assert(st.state === 'platform' && st.lp === 0, 'stepped onto platform 1');
 st = await ev(() => window.SIGNAL.save.checkpoint); assert(st && st.towerId === 'pinegrove' && st.platform === 0, 'checkpoint written on the platform');
@@ -200,7 +203,7 @@ st = await ev(() => window.SIGNAL.save.gearLv.pack); assert(st === 2 && (await p
 await ev(() => { const s = window.SIGNAL.save; s.owned.push('arrester', 'analyzer'); });
 await startJob('blackridge', null, ['harness', 'tools', 'battery', 'arrester']);
 await ev(() => { window.SIGNAL.teleport(60); window.SIGNAL.sim(0.1); });
-r = await climbTo(68); st = await state(); assert(r.done && st.anchor === null && st.prot === 'arrester', 'cable grab: 8 m without re-clipping');
+r = await climbTo(68); st = await state(); assert(r.done && st.anchor === null && st.prot === 'arrester', 'cable grab: 8 m without re-clipping'); st = await ev(() => window.SIGNAL.climber.lanyard.mode); assert(st === 'grab', `rope grab rides the cable (${st})`);
 await ev(() => { for (const h of window.SIGNAL.climber.hands) h.rung = null; }); await sim(1.2);
 st = await state(); assert(st.state === 'ladder' && st.falls === 1 && st.y > 66.5, `cable grab stops a fall short (y=${st.y.toFixed(1)})`);
 await ev(() => { window.SIGNAL.teleport(82); window.SIGNAL.sim(0.1); }); st = await state(); assert(st.prot === 'none', 'cable grab is useless where the cable is cut');

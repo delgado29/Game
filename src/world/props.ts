@@ -63,14 +63,59 @@ export function makeVan(): Van {
   return { group: g, setDoors };
 }
 
-/** A low-poly gloved hand: palm + fingers + thumb, used as the first-person hands. */
-export function makeHand(left: boolean): THREE.Group {
-  const g = new THREE.Group(); const mat = new THREE.MeshStandardMaterial({ map: gloveTexture(), roughness: 0.9 }); const s = left ? -1 : 1;
-  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.03, 0.09), mat); g.add(palm);
-  for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.022, 0.06), mat); f.position.set(-0.03 + i * 0.02, -0.02, 0.06); f.rotation.x = -1.3; g.add(f); }
-  const th = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.05), mat); th.position.set(s * 0.05, -0.015, 0.02); th.rotation.x = -1.0; th.rotation.z = s * 0.6; g.add(th);
-  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.12, 8), new THREE.MeshStandardMaterial({ color: 0xd9661f, roughness: 0.9 })); cuff.rotation.x = Math.PI / 2; cuff.position.set(0, 0.01, -0.09); g.add(cuff);
-  return g;
+export interface HandRig {
+  group: THREE.Group;
+  /** Sleeved forearm, placed separately so it always runs back toward the shoulder. */
+  arm: THREE.Group;
+  /** 0 open hand .. 1 closed fist. */
+  setGrip(k: number): void;
+  /** Visible forearm length in metres. */
+  setArmLength(v: number): void;
+  /** Wrist point in hand space, where the forearm starts. */
+  wrist: THREE.Vector3;
+}
+
+/**
+ * A low-poly work glove. Hand space: fingers point along -z, the back of the hand is +y,
+ * the wrist sits at +z. Fingers have two joints so they can wrap a rung.
+ */
+export function makeHand(left: boolean): HandRig {
+  const g = new THREE.Group(); const s = left ? -1 : 1;
+  const glove = new THREE.MeshStandardMaterial({ color: 0x34383e, roughness: 0.92 });
+  const pad = new THREE.MeshStandardMaterial({ color: 0xd9661f, roughness: 0.8 });
+  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.03, 0.09), glove); g.add(palm);
+  const knuckles = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.012, 0.03), pad); knuckles.position.set(0, 0.018, -0.03); g.add(knuckles);
+  const joints: THREE.Object3D[][] = [];
+  const lens = [0.036, 0.04, 0.038, 0.03];
+  for (let i = 0; i < 4; i++) {
+    const x = s * (-0.03 + i * 0.02);
+    const k1 = new THREE.Group(); k1.position.set(x, 0, -0.045); g.add(k1);
+    const p1 = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.02, lens[i]), glove); p1.position.z = -lens[i] / 2; k1.add(p1);
+    const k2 = new THREE.Group(); k2.position.z = -lens[i]; k1.add(k2);
+    const p2 = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.018, 0.028), glove); p2.position.z = -0.014; k2.add(p2);
+    joints.push([k1, k2]);
+  }
+  const tk = new THREE.Group(); tk.position.set(-s * 0.042, -0.01, 0.01); tk.rotation.y = s * 0.7; g.add(tk);
+  const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.02, 0.05), glove); t1.position.z = -0.025; tk.add(t1);
+  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.046, 0.05, 10), new THREE.MeshStandardMaterial({ color: 0x1d2024, roughness: 0.95 }));
+  cuff.rotation.x = Math.PI / 2; cuff.position.set(0, 0.002, 0.065); g.add(cuff);
+
+  // forearm: local +y runs from the wrist back toward the elbow; scale.y sets its length
+  const arm = new THREE.Group();
+  const jacket = new THREE.MeshStandardMaterial({ color: 0xd9661f, roughness: 0.85 });
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.038, 1, 10, 1), jacket); sleeve.position.y = 0.5; arm.add(sleeve);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.0405, 0.0405, 0.03, 10, 1, true), new THREE.MeshStandardMaterial({ color: 0xd8dde2, roughness: 0.3, metalness: 0.2, emissive: 0x9aa4ad, emissiveIntensity: 0.18 }));
+  band.position.y = 0.075; arm.add(band);
+  const hem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.02, 10), new THREE.MeshStandardMaterial({ color: 0x9c4614, roughness: 0.9 })); hem.position.y = 0.01; arm.add(hem);
+  let lastLen = 1;
+  const setArmLength = (v: number) => { if (Math.abs(v - lastLen) < 0.002) return; lastLen = v; sleeve.scale.y = v; sleeve.position.y = v / 2; band.visible = hem.visible = v > 0.12; };
+
+  const setGrip = (k: number) => {
+    for (let i = 0; i < 4; i++) { const kk = Math.min(1, k * (1 + i * 0.06)); joints[i][0].rotation.x = -kk * 1.35; joints[i][1].rotation.x = -kk * 1.45 - 0.1; }
+    tk.rotation.x = -k * 0.7; tk.rotation.z = -s * k * 0.5;
+  };
+  setGrip(0.25);
+  return { group: g, arm, setGrip, setArmLength, wrist: new THREE.Vector3(0, 0, 0.085) };
 }
 
 /** Seated climber figure shown in rest/look-down mode. */

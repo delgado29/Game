@@ -6,11 +6,12 @@ import type { Input } from '../core/input';
 import type { Tower, WorkPoint } from '../world/tower';
 import { RUNG_STEP } from '../world/tower';
 import type { Weather } from '../world/weather';
-import { makeHand, makeClimberFigure } from '../world/props';
+import { makeHand, makeClimberFigure, type HandRig } from '../world/props';
 import { t } from '../core/i18n';
 import { B } from '../game/balance';
 import type { Perks } from '../game/gear';
 import { Canopy } from './canopy';
+import { Lanyard } from './lanyard';
 
 export type ClimbState = 'ground' | 'platform' | 'ladder' | 'falling' | 'dead' | 'rest' | 'work' | 'freefall' | 'canopy';
 /** How a parachute landing went. */
@@ -18,14 +19,14 @@ export type Landing = 'clean' | 'hard' | 'brutal' | 'tree';
 export type ClimbEvent = 'clipped' | 'clip' | 'platform' | 'firstPlatform' | 'stepOnTop' | 'repaired' | 'landed' | 'fell' | 'caught' | 'stumble' | 'cut' | 'ice' | 'photo' | 'enterVan' | 'openVan' | 'point' | 'jump' | 'deploy' | 'touchdown';
 export type Protection = 'clipped' | 'arrester' | 'none';
 
-interface Hand { rung: number | null; mesh: THREE.Group; pos: THREE.Vector3; quat: THREE.Quaternion; snapT: number; }
+interface Hand { rung: number | null; rig: HandRig; mesh: THREE.Group; pos: THREE.Vector3; quat: THREE.Quaternion; snapT: number; grip: number; }
 /** A hold-to-work interaction: one or more timed steps, then a callback. */
 interface Work { steps: { key: string; dur: number }[]; i: number; t: number; done: () => void; }
 
 const { eye: EYE, chest: CHEST, handRest: HAND_REST, gravity: G } = B;
 const UP = new THREE.Vector3(0, 1, 0);
 // scratch objects: the climber updates every frame and must not allocate
-const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), e1 = new THREE.Euler();
+const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), e1 = new THREE.Euler();
 
 export class Climber {
   state: ClimbState = 'ground';
@@ -33,6 +34,8 @@ export class Climber {
   yaw = 0.3; pitch = 0.15;
   camera: THREE.PerspectiveCamera;
   hands: [Hand, Hand];
+  /** The safety line drawn in the world. */
+  lanyard: Lanyard;
   figure: THREE.Group;
   stamina = 100; maxStamina = 100;
   anchor: number | null = null; // index into tower.anchors
@@ -80,9 +83,10 @@ export class Climber {
 
   constructor(private scene: THREE.Scene, public tower: Tower, private weather: Weather, private input: Input, private vanPos: THREE.Vector3, private vanYaw: number) {
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.05, 9000);
-    const mk = (left: boolean): Hand => { const mesh = makeHand(left); scene.add(mesh); return { rung: null, mesh, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), snapT: 0 }; };
+    const mk = (left: boolean): Hand => { const rig = makeHand(left); scene.add(rig.group, rig.arm); return { rung: null, rig, mesh: rig.group, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), snapT: 0, grip: 0.25 }; };
     this.hands = [mk(true), mk(false)];
     this.figure = makeClimberFigure(); this.figure.visible = false; scene.add(this.figure);
+    this.lanyard = new Lanyard(scene);
     this.lamp = new THREE.SpotLight(0xfff0d6, 0, 55, 0.55, 0.7, 1.4); this.lamp.position.set(0, 0.12, 0); this.lamp.target.position.set(0, -0.05, -1);
     this.camera.add(this.lamp, this.lamp.target); scene.add(this.camera);
     this.canopy = new Canopy(scene);
@@ -94,7 +98,7 @@ export class Climber {
     this.pullRate = 7 / (1 + p.weight / 14); this.weather.warnLead = p.warnLead; this.tower.showHazards(p.drone);
   }
   setComfort(fov: number, reduceMotion: boolean) { this.comfort = { fov, motion: reduceMotion ? 0.3 : 1 }; }
-  dispose() { for (const h of this.hands) this.scene.remove(h.mesh); this.scene.remove(this.figure); this.scene.remove(this.camera); this.lamp.dispose(); this.canopy.dispose(this.scene); }
+  dispose() { for (const h of this.hands) this.scene.remove(h.mesh, h.rig.arm); this.lanyard.dispose(this.scene); this.scene.remove(this.figure); this.scene.remove(this.camera); this.lamp.dispose(); this.canopy.dispose(this.scene); }
   reset() {
     this.state = 'ground'; this.pos.set(this.vanPos.x - 2, 0, this.vanPos.z - 3); this.yaw = Math.atan2(this.pos.x, this.pos.z); this.pitch = 0.25;
     this.stamina = this.maxStamina; this.anchor = null; this.falls = 0; this.maxAlt = 0; this.elapsed = 0; this.clips = 0;
@@ -160,6 +164,7 @@ export class Climber {
     this.updateStamina(dt);
     this.updateCamera(dt);
     this.updateHands(dt);
+    this.updateLanyard(dt);
   }
 
   // ---------- walking (ground & platforms) ----------
@@ -505,31 +510,66 @@ export class Climber {
   private updateHands(dt: number) {
     const T = this.tower; const cam = this.camera; const show = this.state !== 'rest' && this.state !== 'dead';
     for (let i = 0; i < 2; i++) {
-      const h = this.hands[i]; h.mesh.visible = show; if (!show) continue;
-      const side = i === 0 ? -1 : 1; const tp = v1; const tq = q1;
+      const h = this.hands[i]; h.mesh.visible = h.rig.arm.visible = show; if (!show) continue;
+      // hand space: fingers -z, back of the hand +y. side: -1 left, +1 right
+      const side = i === 0 ? -1 : 1; const tp = v1; const tq = q1; let grip = 0.25;
       if (this.state === 'freefall') {
-        tp.set(side * 0.42, -0.14 + Math.sin(this.time * 9 + i) * 0.01, -0.55).applyMatrix4(cam.matrixWorld);
-        tq.copy(cam.quaternion).multiply(q2.setFromEuler(e1.set(-0.2, 0, side * 1.2)));
+        // arms out, palms down into the wind, fingers spread
+        tp.set(side * 0.42, -0.16 + Math.sin(this.time * 9 + i) * 0.01, -0.5).applyMatrix4(cam.matrixWorld);
+        tq.copy(cam.quaternion).multiply(q2.setFromEuler(e1.set(0.15, -side * 0.9, 0, 'YXZ'))); grip = 0.05;
       } else if (this.state === 'canopy') {
+        // fists around the steering toggles
         const b = i === 0 ? this.brakeL : this.brakeR;
         tp.set(side * 0.3, 0.13 - b * 0.4, -0.42).applyMatrix4(cam.matrixWorld);
-        tq.copy(cam.quaternion).multiply(q2.setFromEuler(e1.set(0.7 - b * 0.9, 0, side * 0.2)));
+        tq.copy(cam.quaternion).multiply(q2.setFromEuler(e1.set(0.5 - b * 0.6, side * 0.2, -side * 1.35, 'YXZ'))); grip = 0.95;
       } else if (this.state === 'work') {
-        tp.set(side * 0.22, -0.3 + Math.sin(this.time * 7 + i * 2) * 0.02, -0.45).applyMatrix4(cam.matrixWorld);
-        tq.copy(cam.quaternion).multiply(q2.setFromEuler(e1.set(-1.2, 0, 0)));
+        tp.set(side * 0.2, -0.3 + Math.sin(this.time * 7 + i * 2) * 0.02, -0.45).applyMatrix4(cam.matrixWorld);
+        tq.copy(cam.quaternion).multiply(q2.setFromEuler(e1.set(-0.55, side * 0.35, -side * 0.25, 'YXZ'))); grip = 0.55 + Math.sin(this.time * 5 + i) * 0.2;
       } else if (h.rung !== null && this.onLadder) {
-        const y = T.rungY[h.rung]; tp.set(side * 0.19, y + 0.03, T.ladderZ(y) + 0.01);
-        tq.setFromEuler(e1.set(-0.35, 0, -side * 0.08));
+        // over the top of the rung, fingers wrapped down the far side
+        const y = T.rungY[h.rung]; tp.set(side * 0.19, y + 0.035, T.ladderZ(y) + 0.045);
+        tq.setFromEuler(e1.set(0.35, side * 0.12, -side * 0.12, 'YXZ')); grip = 1;
       } else {
+        // free hand: relaxed in front, reaching up/down toward the next rung on the ladder
         const bob = Math.sin(this.time * 2.5 + i) * 0.006; const reach = this.onLadder ? 0.12 : 0;
         tp.set(side * 0.26, -0.28 + bob + reach * 0.5, -0.5 - reach).applyMatrix4(cam.matrixWorld);
-        tq.copy(cam.quaternion).multiply(q2.setFromEuler(e1.set(-0.9, side * 0.25, side * 0.3)));
+        tq.copy(cam.quaternion).multiply(q2.setFromEuler(e1.set(-0.15 + reach * 2, side * 0.3, -side * 0.45, 'YXZ'))); grip = this.onLadder ? 0.1 : 0.3;
       }
       // in the air the body moves several metres a second: smoothing would leave the hands behind the camera
       if (this.airborne) h.pos.copy(tp); else h.pos.lerp(tp, 1 - Math.exp(-16 * dt));
       h.quat.slerp(tq, 1 - Math.exp(-14 * dt)); h.mesh.position.copy(h.pos); h.mesh.quaternion.copy(h.quat);
+      h.grip = damp(h.grip, grip, 18, dt); h.rig.setGrip(h.grip);
+      this.placeArm(h, side);
     }
     if (this.state === 'canopy') this.canopy.place(dt, v1.set(this.pos.x, this.pos.y + 1.25, this.pos.z), this.heading, this.openT, this.brakeL, this.brakeR, this.bank, this.hands[0].pos, this.hands[1].pos);
+  }
+  /** Run the sleeve from the wrist back toward the shoulder, stopping short of the camera. */
+  private placeArm(h: Hand, side: number) {
+    const wrist = v2.copy(h.rig.wrist).applyQuaternion(h.quat).add(h.pos);
+    // the sleeve runs to the elbow, which sits out of view so the arm leaves the frame. On a rung the elbow sits in front of
+    // the chest, out from the body (body frame); otherwise it follows the view so free hands stay framed
+    let elbow: THREE.Vector3;
+    if (h.rung !== null && this.onLadder) { const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw); const fx = -sy, fz = -cy;
+      elbow = v3.set(this.pos.x + fx * 0.3 + cy * side * 0.3, this.pos.y + CHEST - 0.15, this.pos.z + fz * 0.3 - sy * side * 0.3); }
+    else if (this.state === 'freefall') elbow = v3.set(side * 0.8, -0.3, -0.3).applyMatrix4(this.camera.matrixWorld); // spread out in the wind
+    else elbow = v3.set(side * 0.32, -0.55, -0.18).applyMatrix4(this.camera.matrixWorld);
+    const dir = v4.subVectors(elbow, wrist); const d = dir.length();
+    const len = clamp(d + 0.05, 0.05, 0.65); dir.multiplyScalar(1 / (d || 1));
+    const arm = h.rig.arm; arm.position.copy(wrist); arm.quaternion.setFromUnitVectors(UP, dir); h.rig.setArmLength(len);
+  }
+  /** Lanyard to the anchor eye, or the rope grab riding the cable when the arrester is in use. */
+  private updateLanyard(dt: number) {
+    const T = this.tower; const st = this.state;
+    const onTower = st === 'ladder' || st === 'falling' || st === 'work' || st === 'platform';
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    const harness = v1.set(this.pos.x - sy * 0.14, this.pos.y + CHEST - 0.12, this.pos.z - cy * 0.14);
+    const wind = v2.copy(this.weather.windDir).multiplyScalar(this.weather.windSpeed * 6);
+    const ay = this.anchorY;
+    if (onTower && ay !== null) {
+      this.lanyard.update(dt, 'clip', harness, v3.set(0, ay - 0.02, T.ladderZ(ay) - 0.12), Math.hypot(this.leash, 0.7) + 0.08, this.leashFrac, wind);
+    } else if (onTower && st !== 'platform' && this.perks.arrester && T.cableAt(this.chest)) {
+      const y = this.chest; this.lanyard.update(dt, 'grab', harness, v3.set(0, y, T.ladderZ(y) - 0.12), 0.9, 0, wind);
+    } else this.lanyard.update(dt, 'none', harness, null, 1, 0, wind);
   }
 
   // ---------- debug helpers (headless tests) ----------
