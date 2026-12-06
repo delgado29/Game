@@ -75,18 +75,32 @@ const btn = (re) => page.getByRole('button', { name: re });
 await boot(); lap('booted');
 console.log('webgl:', await ev(() => window.SIGNAL.game.renderer.getContext().getParameter(0x1F02)));
 await snap('van-menu');
-await btn(/^Continue|^Continuar/).click(); await snap('loadout');
+await btn(/^Continue|^Continuar/).click(); await sim(1.5); await snap('van-bay');
+// the van's cargo bay: clicking a piece packs it, clicking it again leaves it
+let st = await ev(() => { const S = window.SIGNAL; return { open: S.game.bayT > 0.5, side: !!document.querySelector('.bayside') }; }); assert(st.open && st.side, 'loadout opens the van bay');
+st = await ev(() => { const S = window.SIGNAL; S.bayClick('camera'); const a = S.save.loadout.includes('camera'); S.bayClick('camera'); return { a, b: S.save.loadout.includes('camera') }; });
+assert(st.a === false && st.b === true, 'clicking gear in the bay toggles it in and out of the pack');
+st = await ev(() => { const S = window.SIGNAL; S.bayClick('rations'); return { bought: S.save.owned.includes('rations'), shown: document.querySelector('.bayside h3')?.textContent ?? '' }; });
+assert(!st.bought && /Water|Agua/.test(st.shown), 'clicking shop gear only selects it');
+await btn(/View as list|Ver como lista/).click(); await snap('loadout');
 await page.locator('.card', { hasText: /Climbing gloves|Guantes/ }).click();
-let st = await ev(() => ({ credits: window.SIGNAL.save.credits, loadout: window.SIGNAL.save.loadout.slice() }));
+st = await ev(() => ({ credits: window.SIGNAL.save.credits, loadout: window.SIGNAL.save.loadout.slice() }));
 assert(st.loadout.includes('gloves') && st.credits === 30, 'bought gloves for 120');
 assert(await page.locator('.card', { hasText: /Headlamp|Frontal/ }).locator('.state').innerText().then((s) => s.includes('🔒')), 'rank-gated gear is locked in the shop');
-await ev(() => { const s = window.SIGNAL.save; s.owned.push('battery', 'drone'); s.loadout = ['harness', 'tools', 'camera', 'gloves', 'battery', 'drone']; window.SIGNAL.screen('loadout'); });
+await ev(() => { const s = window.SIGNAL.save; s.owned.push('battery', 'drone'); s.loadout = ['harness', 'tools', 'camera', 'gloves', 'battery', 'drone']; window.SIGNAL.screen('gearlist'); });
 assert(await page.locator('.btn.start[disabled]').count() === 1, 'start disabled when the pack is too heavy'); await snap('loadout-heavy');
-await ev(() => { const s = window.SIGNAL.save; s.loadout = ['harness', 'camera', 'gloves']; window.SIGNAL.screen('loadout'); });
+await ev(() => { const s = window.SIGNAL.save; s.loadout = ['harness', 'camera', 'gloves']; window.SIGNAL.screen('gearlist'); });
 assert(await page.locator('.btn.start[disabled]').count() === 1, 'start disabled without required gear');
-await ev(() => { const s = window.SIGNAL.save; s.loadout = ['harness', 'tools', 'camera', 'gloves']; window.SIGNAL.screen('loadout'); });
+await ev(() => { const s = window.SIGNAL.save; s.loadout = ['harness', 'tools', 'camera', 'gloves']; window.SIGNAL.screen('gearlist'); });
 await page.locator('.btn.start').click(); await unpause();
 st = await state(); assert(st.mode === 'climb' && st.state === 'ground', 'climb started on the ground'); await sim(0.4); await snap('ground');
+// open the van mid-job: walk behind it, take the battery, close it
+await ev(() => { const S = window.SIGNAL, c = S.climber; S.save.owned.push('battery'); const p = new c.pos.constructor(0, 0, -3.6).applyAxisAngle(new c.pos.constructor(0, 1, 0), Math.PI + 0.35); c.pos.set(7 + p.x, 0, 13 + p.z); S.sim(0.05); });
+st = await ev(() => window.SIGNAL.climber.prompt); assert(/Open the van|Abrir la furgoneta/.test(st), `prompt behind the van (${st})`);
+await tap('act'); st = await ev(() => ({ field: window.SIGNAL.game.bayField, close: !!document.querySelector('.bayfoot .btn.primary') })); assert(st.field && st.close, 'van opens mid-job'); await sim(1.5); await snap('van-field');
+await ev(() => window.SIGNAL.bayClick('battery')); await btn(/Close the van|Cerrar la furgoneta/).click();
+st = await ev(() => ({ field: window.SIGNAL.game.bayField, battery: window.SIGNAL.climber.perks.battery, w: window.SIGNAL.climber.perks.weight })); assert(!st.field && st.battery && st.w > 7, 'gear taken mid-job reaches the climber');
+await ev(() => { const S = window.SIGNAL; S.openBay(); S.bayClick('battery'); S.closeBay(); S.bayClick(null); }); // put it back for the rest of the run
 
 // ---------- first tower: tutorial, clip, fall, platform ----------
 await ev(() => { const S = window.SIGNAL, c = S.climber; S.calm(); c.pos.set(0, 0, c.tower.ladderZ(0) + 0.9); c.yaw = 0; c.pitch = 0.6; S.sim(0.05); }); await tap('act');
@@ -168,7 +182,7 @@ st = await ev(() => window.SIGNAL.save.credits); assert(st === cr0 + 80, `late e
 await btn(/Back to the van|A la furgoneta/).click();
 
 // ---------- upgrades and the cable grab ----------
-await ev(() => { const S = window.SIGNAL, s = S.save; s.credits = 5000; s.loadout = ['harness', 'tools', 'gloves']; S.game.menus.job = { towerId: 'blackridge', contract: null }; S.screen('loadout'); });
+await ev(() => { const S = window.SIGNAL, s = S.save; s.credits = 5000; s.loadout = ['harness', 'tools', 'gloves']; S.game.menus.job = { towerId: 'blackridge', contract: null }; S.screen('gearlist'); });
 cr0 = 5000; await page.locator('.card[data-gear="gloves"] .btn.up').click();
 st = await ev(() => ({ lv: window.SIGNAL.save.gearLv.gloves, credits: window.SIGNAL.save.credits })); assert(st.lv === 2 && st.credits < cr0, `glove upgrade bought (${cr0 - st.credits} ¢)`);
 await page.locator('.card.fixed .btn.up').first().click();

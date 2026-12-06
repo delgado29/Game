@@ -1,34 +1,66 @@
 import * as THREE from 'three';
 import { gloveTexture } from './textures';
 
-/** The work van: the game's home. Parked at the tower base facing it. */
-export function makeVan(): THREE.Group {
+/** The work van: the game's home. Parked at the tower base facing it, with an open cargo bay behind twin rear doors. */
+export interface Van { group: THREE.Group; /** 0 closed .. 1 fully open. */ setDoors(f: number): void; }
+export function makeVan(): Van {
   const g = new THREE.Group();
   const paint = new THREE.MeshStandardMaterial({ color: 0xe9e4d8, roughness: 0.45, metalness: 0.3 });
+  const inner = new THREE.MeshStandardMaterial({ color: 0x8a8f96, roughness: 0.8, metalness: 0.2, side: THREE.DoubleSide });
   const dark = new THREE.MeshStandardMaterial({ color: 0x1c2026, roughness: 0.5, metalness: 0.4 });
   const glass = new THREE.MeshStandardMaterial({ color: 0x2b3a4a, roughness: 0.15, metalness: 0.8 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.55, 4.0), paint); body.position.set(0, 1.35, -0.55); g.add(body);
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.1, 1.5), paint); cab.position.set(0, 1.1, 2.15); g.add(cab);
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.4, 1.4), paint); hood.position.set(0, 0.85, 2.2); g.add(hood);
-  const wind = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.7, 0.1), glass); wind.position.set(0, 1.7, 1.42); wind.rotation.x = -0.35; g.add(wind);
-  for (const s of [-1, 1]) { const sw = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.5, 1.0), glass); sw.position.set(s * 1.0, 1.65, 1.9); g.add(sw); }
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.22, 4.02), new THREE.MeshStandardMaterial({ color: 0xd9661f, roughness: 0.5 })); stripe.position.set(0, 1.25, -0.55); g.add(stripe);
-  const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.25, 0.2), dark); bumper.position.set(0, 0.5, 2.95); g.add(bumper);
-  for (const [x, z] of [[-0.95, 1.6], [0.95, 1.6], [-0.95, -1.5], [0.95, -1.5]]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.28, 14), dark); w.rotation.z = Math.PI / 2; w.position.set(x, 0.4, z); g.add(w); const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.3, 10), new THREE.MeshStandardMaterial({ color: 0x9aa0a8, metalness: 0.8, roughness: 0.3 })); hub.rotation.z = Math.PI / 2; hub.position.set(x, 0.4, z); g.add(hub); }
-  // roof rack + ladder
-  const rack = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 3.2), dark); rack.position.set(0, 2.2, -0.5); g.add(rack);
-  for (const x of [-0.25, 0.25]) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 3.0), new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.7, roughness: 0.4 })); r.position.set(x, 2.3, -0.5); g.add(r); }
-  for (let i = 0; i < 9; i++) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.04, 0.04), new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.7, roughness: 0.4 })); r.position.set(0, 2.3, -1.9 + i * 0.35); g.add(r); }
-  // headlights (emissive + spots), tail lights
-  const hl = new THREE.MeshBasicMaterial({ color: 0xfff1c0 });
-  for (const s of [-1, 1]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.18, 0.08), hl); l.position.set(s * 0.65, 0.95, 2.96); g.add(l); const sp = new THREE.SpotLight(0xffe9b8, 40, 40, 0.5, 0.5, 1.2); sp.position.set(s * 0.65, 0.95, 2.9); sp.target.position.set(s * 0.8, 0.2, 14); g.add(sp, sp.target); const tl = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.06), new THREE.MeshBasicMaterial({ color: 0xff3020 })); tl.position.set(s * 0.8, 1.2, -2.58); g.add(tl); }
-  // open sliding door on the right side with warm interior light, tool shelves
-  const door = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.3, 1.3), paint); door.position.set(1.06, 1.35, -1.9); g.add(door);
-  const interior = new THREE.PointLight(0xffc98a, 8, 6, 1.5); interior.position.set(0.6, 1.9, 0.0); g.add(interior);
-  for (let i = 0; i < 3; i++) { const sh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.04, 1.6), dark); sh.position.set(-0.7, 0.9 + i * 0.45, -0.6); g.add(sh); }
-  const crate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.4, 0.5), new THREE.MeshStandardMaterial({ color: 0xd9661f, roughness: 0.8 })); crate.position.set(0.2, 0.75, -1.3); g.add(crate);
+  const orange = new THREE.MeshStandardMaterial({ color: 0xd9661f, roughness: 0.5 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.7, roughness: 0.4 });
+  const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); parent.add(o); return o; };
+  // cargo body as a shell: floor, roof, sides and a bulkhead, open at the rear (local -z)
+  const Z0 = -2.55, Z1 = 1.45, ZC = (Z0 + Z1) / 2, L = Z1 - Z0;
+  box(2.0, 0.06, L, paint, 0, 0.6, ZC); box(1.88, 0.02, L - 0.1, new THREE.MeshStandardMaterial({ color: 0x3a3e44, roughness: 0.9, metalness: 0.4 }), 0, 0.64, ZC);
+  box(2.0, 0.06, L, paint, 0, 2.1, ZC);
+  for (const s of [-1, 1]) { box(0.05, 1.5, L, paint, s * 0.975, 1.35, ZC); box(0.01, 1.44, L - 0.1, inner, s * 0.945, 1.35, ZC); box(0.06, 0.22, L + 0.02, orange, s * 1.0, 1.25, ZC); }
+  box(2.0, 1.5, 0.05, paint, 0, 1.35, Z1 - 0.02); box(1.88, 1.44, 0.01, inner, 0, 1.35, Z1 - 0.06);
+  for (const s of [-1, 1]) box(0.08, 1.56, 0.08, dark, s * 0.96, 1.35, Z0 + 0.02); // rear frame
+  box(2.0, 0.1, 0.08, dark, 0, 2.08, Z0 + 0.02); box(2.0, 0.12, 0.2, dark, 0, 0.52, Z0 - 0.06); // header and step bumper
+  // ceiling light strip and warm interior lights
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, 2.8), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.9, 1.5) })); strip.position.set(0, 2.06, ZC); g.add(strip);
+  const l1 = new THREE.PointLight(0xffd6a0, 6, 5, 1.6); l1.position.set(0, 1.95, -1.6); const l2 = new THREE.PointLight(0xffc98a, 5, 5, 1.6); l2.position.set(0, 1.95, 0.4); g.add(l1, l2);
+  // cab
+  const cab = box(2.0, 1.1, 1.5, paint, 0, 1.1, 2.15); void cab; box(1.9, 0.4, 1.4, paint, 0, 0.85, 2.2);
+  const wind = box(1.8, 0.7, 0.1, glass, 0, 1.7, 1.42); wind.rotation.x = -0.35;
+  for (const s of [-1, 1]) { box(0.05, 0.5, 1.0, glass, s * 1.0, 1.65, 1.9); const mirror = box(0.06, 0.2, 0.14, dark, s * 1.12, 1.55, 2.6); void mirror; }
+  box(2.0, 0.25, 0.2, dark, 0, 0.5, 2.95);
+  for (const [x, z] of [[-0.95, 1.6], [0.95, 1.6], [-0.95, -1.5], [0.95, -1.5]]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.28, 14), dark); w.rotation.z = Math.PI / 2; w.position.set(x, 0.4, z); g.add(w); const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.3, 10), steel); hub.rotation.z = Math.PI / 2; hub.position.set(x, 0.4, z); g.add(hub); }
+  // roof rack + ladder, amber beacon
+  box(1.8, 0.08, 3.2, dark, 0, 2.2, -0.5);
+  for (const x of [-0.25, 0.25]) box(0.05, 0.05, 3.0, steel, x, 2.3, -0.5);
+  for (let i = 0; i < 9; i++) box(0.5, 0.04, 0.04, steel, 0, 2.3, -1.9 + i * 0.35);
+  box(0.5, 0.08, 0.14, new THREE.MeshBasicMaterial({ color: new THREE.Color(2.0, 1.1, 0.2) }), 0, 2.21, 1.35);
   const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.4, 6), dark); antenna.position.set(-0.8, 2.9, 0.6); g.add(antenna);
-  return g;
+  // headlights (emissive + spots), tail lights on the rear frame
+  const hl = new THREE.MeshBasicMaterial({ color: 0xfff1c0 });
+  for (const s of [-1, 1]) {
+    box(0.4, 0.18, 0.08, hl, s * 0.65, 0.95, 2.96);
+    const sp = new THREE.SpotLight(0xffe9b8, 40, 40, 0.5, 0.5, 1.2); sp.position.set(s * 0.65, 0.95, 2.9); sp.target.position.set(s * 0.8, 0.2, 14); g.add(sp, sp.target);
+    box(0.12, 0.3, 0.06, new THREE.MeshBasicMaterial({ color: 0xff3020 }), s * 0.96, 1.15, Z0 - 0.04);
+  }
+  // sliding side door, parked open along the right flank
+  box(0.06, 1.3, 1.3, paint, 1.06, 1.35, -1.9);
+  // "UNIT 4" decal on both flanks
+  const decal = new THREE.CanvasTexture((() => { const c = document.createElement('canvas'); c.width = 256; c.height = 64; const x = c.getContext('2d')!; x.fillStyle = '#1c2026'; x.font = 'bold 34px system-ui, sans-serif'; x.fillText('SIGNAL · UNIT 4', 8, 44); return c; })()); decal.colorSpace = THREE.SRGBColorSpace;
+  for (const s of [-1, 1]) { const d = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.42), new THREE.MeshBasicMaterial({ map: decal, transparent: true })); d.position.set(s * 1.003, 1.62, -0.7); d.rotation.y = s * Math.PI / 2; g.add(d); }
+  // rear doors: each leaf hinges on the outer frame and swings back along the flank
+  const leaf = (side: number) => {
+    const pivot = new THREE.Group(); pivot.position.set(side * 1.0, 0, Z0 - 0.01); g.add(pivot);
+    const door = box(0.99, 1.46, 0.05, paint, -side * 0.5, 1.35, 0, pivot);
+    box(0.99, 0.22, 0.06, orange, -side * 0.5, 1.25, 0, pivot);
+    const win = box(0.55, 0.38, 0.06, glass, -side * 0.5, 1.75, -0.003, pivot); void win; void door;
+    box(0.04, 0.2, 0.06, dark, -side * 0.9, 1.25, -0.04, pivot); // handle
+    box(0.96, 1.4, 0.01, inner, -side * 0.5, 1.35, 0.03, pivot);
+    return pivot;
+  };
+  const L1 = leaf(-1), R1 = leaf(1);
+  const setDoors = (f: number) => { const e = f * f * (3 - 2 * f); L1.rotation.y = e * 1.95; R1.rotation.y = -e * 1.95; };
+  setDoors(0);
+  return { group: g, setDoors };
 }
 
 /** A low-poly gloved hand: palm + fingers + thumb, used as the first-person hands. */

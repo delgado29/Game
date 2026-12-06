@@ -8,8 +8,9 @@ import { persist, save } from '../core/save';
 import { fmtTime } from '../core/math';
 import { B } from '../game/balance';
 import type { TowerSpec } from '../game/types';
+import type { BayItemInfo } from '../world/vanGear';
 
-export type Screen = 'van' | 'map' | 'loadout' | 'career' | 'logbook' | 'settings' | 'gallery' | 'debrief' | 'pause' | 'dead' | 'none';
+export type Screen = 'van' | 'map' | 'loadout' | 'gearlist' | 'career' | 'logbook' | 'settings' | 'gallery' | 'debrief' | 'pause' | 'dead' | 'none';
 /** A thing to go and do: restore a tower (no contract) or run a contract on a restored one. */
 export interface Job { towerId: string; contract: Contract | null; }
 export interface DebriefData {
@@ -19,6 +20,7 @@ export interface DebriefData {
 export interface MenuCallbacks {
   onStart: (job: Job) => void; onResumeClimb: () => void; onSetting: () => void; onReset: () => void;
   onResume: () => void; onAbandon: () => void; onRespawn: () => void; onToVan: () => void;
+  /** Close the van during a job and get back to it. */ onCloseBay: () => void;
 }
 
 const h = (html: string) => { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstElementChild as HTMLElement; };
@@ -37,6 +39,8 @@ export class Menus {
   /** Tower highlighted on the map, and the job being prepared in the loadout. */
   sel = 'pinegrove'; job: Job = { towerId: 'pinegrove', contract: null };
   private debrief: DebriefData | null = null;
+  /** Item highlighted in the van; 'pack' is the backpack. */ bayPick: string | null = null;
+  /** True while the van is opened in the middle of a job: no start button, a close button instead. */ field = false;
   constructor(parent: HTMLElement, private cb: MenuCallbacks) {
     this.root = document.createElement('div'); this.root.style.cssText = 'position:absolute;inset:0;pointer-events:none;'; parent.appendChild(this.root);
   }
@@ -44,8 +48,8 @@ export class Menus {
   private render() {
     const keepScroll = this.root.querySelector('.panel')?.scrollTop ?? 0;
     this.root.innerHTML = ''; const s = this.screen; if (s === 'none') return;
-    const wrap = h(`<div class="screen ${s === 'van' ? 'left' : ''}"></div>`); this.root.appendChild(wrap);
-    ({ van: this.renderVan, map: this.renderMap, loadout: this.renderLoadout, career: this.renderCareer, logbook: this.renderLogbook, settings: this.renderSettings,
+    const wrap = h(`<div class="screen ${s === 'van' ? 'left' : s === 'loadout' ? 'bay' : ''}"></div>`); this.root.appendChild(wrap);
+    ({ van: this.renderVan, map: this.renderMap, loadout: this.renderBay, gearlist: this.renderGearList, career: this.renderCareer, logbook: this.renderLogbook, settings: this.renderSettings,
       gallery: this.renderGallery, debrief: this.renderDebrief, pause: this.renderPause, dead: this.renderDead } as Record<string, (w: HTMLElement) => void>)[s].call(this, wrap);
     const p = this.root.querySelector('.panel'); if (p && keepScroll) p.scrollTop = keepScroll;
   }
@@ -154,12 +158,79 @@ export class Menus {
     }
   }
 
-  // ---------- loadout ----------
-  private renderLoadout(w: HTMLElement) {
-    const job = this.job; const tw = towerById(job.towerId); const c = job.contract; const requires = c ? (c.kind === 'night' ? ['tools', 'headlamp'] : c.kind === 'inspect' ? [] : ['tools']) : tw.requires;
-    const weight = packWeight(save.loadout); const cap = packCapacity(); const heavy = weight > cap + 1e-6; const rank = rankOf();
+  // ---------- loadout: shared rules ----------
+  private requires() { const c = this.job.contract; return c ? (c.kind === 'night' ? ['tools', 'headlamp'] : c.kind === 'inspect' ? [] : ['tools']) : towerById(this.job.towerId).requires; }
+  /** Weight, blocking reasons and the start-button label for the job being prepared. */
+  private packCheck() {
+    const c = this.job.contract; const weight = packWeight(save.loadout); const cap = packCapacity(); const heavy = weight > cap + 1e-6;
+    const missing = this.requires().filter((r) => !save.loadout.includes(r)); const light = c?.minKg !== undefined && weight < c.minKg;
+    const label = heavy ? t('tooHeavy') : missing.length ? t('missingGear') : light ? pick(`Carry at least ${c!.minKg} kg`, `Lleva al menos ${c!.minKg} kg`) : t('start');
+    return { weight, cap, heavy, missing, light, blocked: heavy || missing.length > 0 || light, label };
+  }
+  private weightBar() {
+    const k = this.packCheck();
+    return `<div class="weight"><div class="row"><span>${t('pack')} — ${pick('heavier means faster fatigue', 'más peso, más fatiga')}</span><span class="mono ${k.heavy ? 'warn' : ''}">${k.weight.toFixed(1)} / ${k.cap} kg</span></div><div class="bar ${k.heavy ? 'heavy' : ''}"><i style="width:${Math.min(100, (k.weight / k.cap) * 100)}%"></i></div></div>`;
+  }
+  /** What every item looks like in the 3D van right now. */
+  bayInfos(): BayItemInfo[] {
+    const rank = rankOf();
+    return GEAR.map((g) => {
+      const owned = save.owned.includes(g.id);
+      if (g.fixed || (owned && save.loadout.includes(g.id))) return { id: g.id, state: 'pack' as const };
+      if (owned) return { id: g.id, state: 'shelf' as const };
+      if ((g.rank ?? 0) > rank) return { id: g.id, state: 'locked' as const };
+      return { id: g.id, state: 'shop' as const, tag: `${g.price} ¢` };
+    });
+  }
+  /** Click or tap on a 3D piece: owned gear goes in or out of the pack; anything else is only selected. */
+  bayClick(id: string | null) {
+    this.bayPick = id;
+    const g = id && id !== 'pack' ? gearById(id) : null;
+    if (g && !g.fixed && save.owned.includes(g.id)) { this.toggleGear(g, true, save.loadout.includes(g.id), false); return; }
+    this.render();
+  }
+
+  // ---------- loadout: the van's cargo bay ----------
+  private renderBay(w: HTMLElement) {
+    const job = this.job; const tw = towerById(job.towerId); const k = this.packCheck();
+    const head = h(`<div class="panel bayhead"><h2>${this.field ? pick('The van', 'La furgoneta') : t('loadout')}<span>${esc(tw.name)} · ${jobName(job)}${this.field ? '' : ` · ${t('forecast')}: ${forecast(tw, job.contract)}`}</span></h2>${this.weightBar()}
+      <p class="dim small">${pick('Click gear on the shelves to pack it. Click it in the pack to leave it.', 'Toca el equipo de las estanterías para meterlo en la mochila. Tócalo en la mochila para dejarlo.')}</p></div>`);
+    w.appendChild(head);
+    const side = h('<div class="panel bayside"></div>'); w.appendChild(side); this.renderBaySide(side);
+    const foot = h('<div class="bayfoot row"></div>'); w.appendChild(foot);
+    if (this.field) foot.appendChild(this.btn(pick('Close the van', 'Cerrar la furgoneta'), () => this.cb.onCloseBay(), 'primary'));
+    else foot.appendChild(this.back(Object.keys(save.completed).length ? 'map' : 'van'));
+    foot.appendChild(this.btn(pick('View as list', 'Ver como lista'), () => this.show('gearlist'), 'small'));
+    if (!this.field) { const start = this.btn(k.label, () => this.cb.onStart(job), 'primary start'); if (k.blocked) start.setAttribute('disabled', ''); foot.appendChild(start); }
+    if (k.missing.length && !k.heavy) foot.appendChild(h(`<span class="warn small">⚠ ${pick('Missing', 'Falta')}: ${k.missing.map((m) => pick(gearById(m).en, gearById(m).es)).join(', ')}</span>`));
+  }
+  private renderBaySide(side: HTMLElement) {
+    const id = this.bayPick; side.appendChild(h(`<div class="mono credits">${save.credits} ¢</div>`));
+    if (!id) { side.appendChild(h(`<p class="sub">${pick('Pick something on the shelves to see what it does.', 'Elige algo de las estanterías para ver qué hace.')}</p>`)); return; }
+    if (id === 'pack') {
+      const pl = gearLevel('pack'); const cost = upgradeCost('pack');
+      side.appendChild(h(`<div><h3>${pick('Backpack', 'Mochila')} <i class="lv">${roman[pl - 1]}</i></h3><p class="sub">${pick('How much you can carry up the tower.', 'Cuánto puedes subir a la torre.')} <b>${PACK_LV[pl - 1]} kg</b>.</p></div>`));
+      if (cost !== null) side.appendChild(this.upgradeBtn('pack', cost, `${PACK_LV[pl]} kg`));
+      return;
+    }
+    const g = gearById(id); const owned = save.owned.includes(id), on = g.fixed || save.loadout.includes(id); const locked = !owned && (g.rank ?? 0) > rankOf();
+    const lv = gearLevel(id); const req = this.requires().includes(id);
+    side.appendChild(h(`<div><h3>${pick(g.en, g.es)}${g.lv && owned ? ` <i class="lv">${roman[lv - 1]}</i>` : ''} <span class="mono">${gearKg(id)} kg</span></h3>${req ? `<p class="warn small">${t('required')}</p>` : ''}
+      <p class="sub">${pick(g.descEn, g.descEs)}${g.lv && owned && !g.kgLv ? ` <b>${pick(g.lv[lv - 1].en, g.lv[lv - 1].es)}.</b>` : ''}</p></div>`));
+    if (g.fixed) side.appendChild(h(`<p class="dim small">${t('equipped')}</p>`));
+    else if (locked) side.appendChild(h(`<p class="dim">🔒 ${pick('Requires rank', 'Requiere rango')}: ${pick(RANKS[g.rank!].en, RANKS[g.rank!].es)}</p>`));
+    else if (!owned) { const b = this.btn(`${t('buy')} · ${g.price} ¢`, () => this.toggleGear(g, false, false, false), 'primary'); if (save.credits < g.price) b.setAttribute('disabled', ''); side.appendChild(b); }
+    else side.appendChild(this.btn(on ? pick('Leave in the van', 'Dejar en la furgoneta') : pick('Put in the pack', 'Meter en la mochila'), () => this.toggleGear(g, true, on, false), on ? '' : 'primary'));
+    const cost = owned ? upgradeCost(id) : null;
+    if (cost !== null && g.lv) side.appendChild(this.upgradeBtn(id, cost, pick(g.lv[lv].en, g.lv[lv].es)));
+  }
+
+  // ---------- loadout: plain list (small screens, accessibility, tests) ----------
+  private renderGearList(w: HTMLElement) {
+    const job = this.job; const tw = towerById(job.towerId); const c = job.contract; const requires = this.requires();
+    const k = this.packCheck(); const rank = rankOf();
     const p = h(`<div class="panel"><h2>${t('loadout')}<span>${esc(tw.name)} · ${jobName(job)} · ${t('forecast')}: ${forecast(tw, c)}</span></h2>
-      <div class="weight"><div class="row"><span>${t('pack')} — ${pick('heavier means faster fatigue', 'más peso, más fatiga')}</span><span class="mono ${heavy ? 'warn' : ''}">${weight.toFixed(1)} / ${cap} kg</span></div><div class="bar ${heavy ? 'heavy' : ''}"><i style="width:${Math.min(100, (weight / cap) * 100)}%"></i></div></div>
+      ${this.weightBar()}
       <div class="grid"></div><div class="row between foot"><span class="mono">${save.credits} ¢</span><div class="row acts"></div></div></div>`);
     w.appendChild(p); const g = p.querySelector('.grid')!;
     // the pack itself
@@ -179,11 +250,10 @@ export class Menus {
       if (cost !== null && gear.lv) card.appendChild(this.upgradeBtn(gear.id, cost, pick(gear.lv[lv].en, gear.lv[lv].es)));
       g.appendChild(card);
     }
-    const acts = p.querySelector('.acts')!; acts.appendChild(this.back(Object.keys(save.completed).length ? 'map' : 'van'));
-    const missing = requires.filter((r) => !save.loadout.includes(r)); const light = c?.minKg !== undefined && weight < c.minKg;
-    const blocked = heavy || missing.length > 0 || light;
-    const label = heavy ? t('tooHeavy') : missing.length ? t('missingGear') : light ? pick(`Carry at least ${c!.minKg} kg`, `Lleva al menos ${c!.minKg} kg`) : t('start');
-    const start = this.btn(label, () => this.cb.onStart(job), 'primary start'); if (blocked) start.setAttribute('disabled', ''); acts.appendChild(start);
+    const acts = p.querySelector('.acts')!; acts.appendChild(this.btn(pick('View the van', 'Ver la furgoneta'), () => this.show('loadout'), 'small'));
+    if (this.field) acts.appendChild(this.btn(pick('Close the van', 'Cerrar la furgoneta'), () => this.cb.onCloseBay(), 'primary'));
+    else { const start = this.btn(k.label, () => this.cb.onStart(job), 'primary start'); if (k.blocked) start.setAttribute('disabled', ''); acts.appendChild(start); }
+    const missing = k.missing; const heavy = k.heavy;
     if (missing.length && !heavy) p.querySelector('.foot')!.after(h(`<p class="warn small">⚠ ${pick('Missing', 'Falta')}: ${missing.map((m) => pick(gearById(m).en, gearById(m).es)).join(', ')}</p>`));
   }
   private toggleGear(gear: Gear, owned: boolean, on: boolean, locked: boolean) {

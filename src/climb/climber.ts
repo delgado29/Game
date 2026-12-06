@@ -12,7 +12,7 @@ import { B } from '../game/balance';
 import type { Perks } from '../game/gear';
 
 export type ClimbState = 'ground' | 'platform' | 'ladder' | 'falling' | 'dead' | 'rest' | 'work';
-export type ClimbEvent = 'clipped' | 'clip' | 'platform' | 'firstPlatform' | 'stepOnTop' | 'repaired' | 'landed' | 'fell' | 'caught' | 'stumble' | 'cut' | 'ice' | 'photo' | 'enterVan' | 'point';
+export type ClimbEvent = 'clipped' | 'clip' | 'platform' | 'firstPlatform' | 'stepOnTop' | 'repaired' | 'landed' | 'fell' | 'caught' | 'stumble' | 'cut' | 'ice' | 'photo' | 'enterVan' | 'openVan' | 'point';
 export type Protection = 'clipped' | 'arrester' | 'none';
 
 interface Hand { rung: number | null; mesh: THREE.Group; pos: THREE.Vector3; quat: THREE.Quaternion; snapT: number; }
@@ -159,6 +159,7 @@ export class Climber {
     const act = this.input.pressed.has('act');
     if (ground) {
       if (Math.hypot(this.pos.x, this.pos.z - (T.ladderZ(0) + 0.55)) < 1.4) { this.prompt = `${t('grabLadder')}${this.k('F')}`; if (act) this.mountLadder(0); }
+      else if (this.nearVanRear()) { this.prompt = `${t('openVan')}${this.k('F')}`; if (act) this.emit('openVan'); }
       else if (this.repaired && this.pos.distanceTo(this.vanPos) < 3.4) { this.prompt = `${t('toVan')}${this.k('F')}`; if (act) this.emit('enterVan'); }
     } else {
       const p = T.platforms[this.lastPlatform]; const isTop = p.y === T.topY;
@@ -178,6 +179,8 @@ export class Climber {
     if (this.input.held.has('act')) this.startWork([{ key, dur: pt.kind === 'page' ? 0.7 : pt.kind === 'fragment' ? 2.6 : 2.0 }], () => this.emit('point', pt));
   }
   private hitsTowerBase(p: THREE.Vector3) { const hw = this.tower.hw(0) + 0.2; return Math.abs(p.x) < hw && Math.abs(p.z) < hw; }
+  /** Standing behind the van's rear doors. */
+  private nearVanRear() { const d = v2.copy(this.pos).sub(this.vanPos).applyAxisAngle(UP, -this.vanYaw); return Math.abs(d.x) < 1.1 && d.z < -3.0 && d.z > -4.6; }
   private hitsVan(p: THREE.Vector3) { const d = v2.copy(p).sub(this.vanPos).applyAxisAngle(UP, -this.vanYaw); return Math.abs(d.x) < 1.3 && Math.abs(d.z) < 3.0; }
   private mountLadder(y: number) {
     this.state = 'ladder'; this.pos.set(0, y, this.tower.ladderZ(y) + 0.55); this.yaw = 0; this.pitch = 0.35; this.vel = 0; this.noHandsT = 0;

@@ -167,3 +167,20 @@ svg.map { width: 100%; height: auto; display: block; border-radius: 14px; border
 .screen { animation: fadein .25s ease; } @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
 /* work-point note (logbook page read on the tower) */
 .radio.note { border-left-color: #ffc86a; } .radio.note .who { color: #ffc86a; }
+/* ---- the van's cargo bay (3D loadout) ---- */
+.screen.bay { pointer-events: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); grid-template-rows: auto 1fr auto; gap: 14px; align-items: start; justify-items: stretch; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+.screen.bay > * { pointer-events: auto; }
+.bayhead { grid-column: 1; grid-row: 1; width: min(560px, 100%); padding: 14px 18px; background: rgba(10,14,22,0.72); }
+.bayhead h2 { font-size: 20px; } .bayhead .weight { margin: 8px 0 4px; } .bayhead p { margin: 4px 0 0; }
+.bayside { grid-column: 2; grid-row: 1 / span 3; align-self: stretch; width: 100%; max-height: none; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+.bayside h3 { margin: 0; font-size: 19px; } .bayside h3 .mono { color: var(--signal); font-size: 14px; margin-left: 6px; }
+.bayside .credits { color: var(--accent); font-weight: 700; font-size: 16px; text-align: right; }
+.bayside .btn { justify-content: center; }
+.bayfoot { grid-column: 1; grid-row: 3; align-self: end; gap: 10px; flex-wrap: wrap; }
+.bayfoot .warn { background: rgba(10,14,22,0.8); padding: 6px 10px; border-radius: 8px; }
+@media (max-width: 760px), (orientation: portrait) {
+  .screen.bay { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto auto; }
+  .bayhead { width: 100%; }
+  .bayside { grid-column: 1; grid-row: 3; max-height: 34vh; overflow: auto; }
+  .bayfoot { grid-row: 4; }
+}

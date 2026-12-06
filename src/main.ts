@@ -11,10 +11,11 @@ import { Weather } from './world/weather';
 import { Terrain, TOWN } from './world/terrain';
 import { Tower, type WorkPoint } from './world/tower';
 import { Post } from './world/post';
-import { Birds, makeVan } from './world/props';
+import { Birds, makeVan, type Van } from './world/props';
+import { VanBay } from './world/vanGear';
 import { Climber, type ClimbEvent } from './climb/climber';
 import { TOWERS, towerById } from './game/towers';
-import { buildPerks, gearById } from './game/gear';
+import { GEAR, buildPerks, gearById } from './game/gear';
 import { B } from './game/balance';
 import { Radio } from './game/story';
 import { Tutorial } from './game/tutorial';
@@ -36,7 +37,10 @@ interface Run { job: Job; base: TowerSpec; ledger: Ledger; xpBefore: number; ins
 class Game {
   renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); menuCam = new THREE.PerspectiveCamera(50, 1, 0.1, 9000);
   quality: Quality; post: Post; private scaler = new AutoScaler();
-  sky: Sky; weather: Weather; terrain: Terrain; birds: Birds; van: THREE.Group; tower!: Tower; climber!: Climber;
+  sky: Sky; weather: Weather; terrain: Terrain; birds: Birds; van: Van; bay: VanBay;
+  /** 0 orbiting the van .. 1 looking into the open cargo bay. */ private bayT = 0;
+  /** The van is open in the middle of a job. */ bayField = false;
+  private camFrom = new THREE.Vector3(); private camLook = new THREE.Vector3(); private tmpA = new THREE.Vector3(); private tmpB = new THREE.Vector3(); tower!: Tower; climber!: Climber;
   input: Input; hud: Hud; touch: Touch; menus: Menus; radio: Radio; tutorial = new Tutorial();
   mode: 'menu' | 'climb' | 'debrief' = 'menu'; paused = false;
   /** The tower as it stands in the world right now (a contract may have changed its weather and light). */
@@ -55,7 +59,9 @@ class Game {
     this.quality = resolveQuality(save.quality, this.input.isTouch);
     this.post = new Post(this.renderer, this.scene, this.quality);
     this.sky = new Sky(this.scene); this.weather = new Weather(this.scene, this.sky); this.terrain = new Terrain(this.scene); this.birds = new Birds(this.scene);
-    this.van = makeVan(); this.van.position.copy(VAN_POS); this.van.rotation.y = VAN_YAW; this.scene.add(this.van);
+    this.van = makeVan(); this.van.group.position.copy(VAN_POS); this.van.group.rotation.y = VAN_YAW; this.scene.add(this.van.group);
+    this.bay = new VanBay(GEAR.map((g) => g.id)); this.van.group.add(this.bay.group);
+    this.bindBay(canvas);
     this.hud = new Hud(ui); this.touch = new Touch(ui, this.input, canvas);
     this.radio = new Radio(this.hud, () => this.weather.radioDead > 0);
     this.touch.bindDir(() => (this.climber ? this.climber.reachDir : 1), () => { if (this.climber && this.climber.reachDir !== 0) this.climber.reachDir = this.climber.reachDir > 0 ? -1 : 1; });
@@ -64,18 +70,18 @@ class Game {
       onSetting: () => this.applySettings(), onReset: () => { resetSave(); this.applySettings(); this.loadTower(TOWERS[0]); },
       onResume: () => this.resume(), onAbandon: () => this.endClimb(false),
       onRespawn: () => { this.climber.respawn(); this.deadShown = false; this.menus.show('none'); this.resume(); },
-      onToVan: () => this.toMenu(),
+      onToVan: () => this.toMenu(), onCloseBay: () => this.closeBay(),
     });
     this.checkUnlocks();
     this.loadTower(this.nextTower());
     this.applySettings();
     this.terrain.applyLit(save.completed['pinegrove'] ? 1 : 0);
-    this.input.lockChanged((locked) => { if (this.mode === 'climb' && !locked && !this.paused && this.climber.state !== 'dead') this.pause(); });
+    this.input.lockChanged((locked) => { if (this.mode === 'climb' && !locked && !this.paused && !this.bayField && this.climber.state !== 'dead') this.pause(); });
     addEventListener('resize', () => this.resize()); this.resize();
     const unlock = () => audio.unlock(); addEventListener('pointerdown', unlock, { passive: true }); addEventListener('keydown', unlock);
     // a hidden tab must not keep climbing or making noise
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) { if (this.mode === 'climb' && !this.paused && this.climber.state !== 'dead') this.pause(); audio.suspend(); }
+      if (document.hidden) { if (this.mode === 'climb' && !this.paused && !this.bayField && this.climber.state !== 'dead') this.pause(); audio.suspend(); }
       else { audio.resume(); this.clock.getDelta(); }
     });
     canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
@@ -152,6 +158,49 @@ class Game {
     audio.music(false); persist();
     if (!this.input.isTouch) this.input.requestLock();
   }
+  // ---------- the van's cargo bay ----------
+  private get bayOpen() { return this.bayField || (this.mode === 'menu' && this.menus.screen === 'loadout'); }
+  /** Mouse and touch on the 3D gear. A tap (press and release without dragging) picks; hovering highlights. */
+  private bindBay(canvas: HTMLCanvasElement) {
+    let down: { x: number; y: number } | null = null;
+    canvas.addEventListener('pointermove', (e) => { if (this.bayOpen && e.pointerType === 'mouse') this.bay.hovered = this.bay.pick(e.clientX, e.clientY, canvas.getBoundingClientRect(), this.menuCam); });
+    canvas.addEventListener('pointerdown', (e) => { if (this.bayOpen) down = { x: e.clientX, y: e.clientY }; });
+    canvas.addEventListener('pointerup', (e) => {
+      if (!this.bayOpen || !down) return; const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y); down = null; if (moved > 12) return;
+      const id = this.bay.pick(e.clientX, e.clientY, canvas.getBoundingClientRect(), this.menuCam);
+      if (id) { this.menus.bayClick(id); audio.grab(); }
+    });
+  }
+  /** Open the van during a job: the climb waits while the player swaps gear. */
+  openBay() {
+    if (!this.run) return; this.bayField = true; this.menus.field = true; this.menus.job = this.run.job; this.menus.bayPick = null;
+    this.input.releaseLock(); this.hud.show(false); this.touch.show(false); for (const h of this.climber.hands) h.mesh.visible = false;
+    this.menus.show('loadout'); audio.clipIn();
+  }
+  closeBay() {
+    if (!this.bayField) return; this.bayField = false; this.menus.field = false; this.menus.show('none');
+    const c = this.climber; const stamina = c.stamina; c.setPerks(buildPerks(save.loadout)); c.stamina = Math.min(stamina, c.maxStamina);
+    this.hud.show(true); this.touch.show(this.input.isTouch); persist(); audio.clipIn();
+    if (!this.input.isTouch) this.input.requestLock();
+  }
+  /** Camera between the orbit around the van and the view into its open rear. */
+  private menuCamera(dt: number) {
+    this.menuT += dt; const open = this.bayOpen ? 1 : 0; this.bayT = damp(this.bayT, open, 2.6, dt); const e = this.bayT * this.bayT * (3 - 2 * this.bayT);
+    this.van.setDoors(clamp(this.bayT * 1.4, 0, 1));
+    const a = this.menuT * 0.08 + 0.6; const r = 10.5;
+    const orbit = this.tmpA.set(VAN_POS.x + Math.cos(a) * r, 2.4 + Math.sin(this.menuT * 0.11) * 0.5, VAN_POS.z + Math.sin(a) * r);
+    const portrait = this.menuCam.aspect < 1.1;
+    const rear = this.tmpB.set(0, 1.75, portrait ? -6.6 : -5.4).applyAxisAngle(this.van.group.up, VAN_YAW).add(VAN_POS);
+    this.camFrom.lerpVectors(orbit, rear, e);
+    const lookRear = this.tmpA.set(0, 1.15, -0.7).applyAxisAngle(this.van.group.up, VAN_YAW).add(VAN_POS);
+    this.camLook.set(VAN_POS.x - 3, 1.6, VAN_POS.z - 4).lerp(lookRear, e);
+    this.menuCam.position.copy(this.camFrom); this.menuCam.lookAt(this.camLook);
+    // on wide screens the side panel covers the right: shift the picture so the bay sits left of centre
+    const w = innerWidth, h = innerHeight, shift = !portrait && this.bayT > 0.01 ? 0.36 * e : 0;
+    if (shift > 0) this.menuCam.setViewOffset(w * (1 + shift), h, w * shift, 0, w, h); else if (this.menuCam.view) this.menuCam.clearViewOffset();
+    if (this.bayT > 0.01) { this.bay.selected = this.menus.bayPick; this.bay.sync(this.menus.bayInfos(), save.loadout); this.bay.update(dt); }
+    return this.menuCam;
+  }
   resumeClimb() { const cp = save.checkpoint; if (cp && TOWERS.some((tw) => tw.id === cp.towerId)) this.startClimb({ towerId: cp.towerId, contract: (cp.contract as Contract | null) ?? null }, cp); }
   pause() { if (this.mode !== 'climb') return; this.paused = true; this.menus.show('pause'); this.input.releaseLock(); }
   resume() { this.paused = false; this.menus.show('none'); if (this.mode === 'climb' && !this.input.isTouch) this.input.requestLock(); }
@@ -227,6 +276,7 @@ class Game {
         break;
       case 'landed': this.radio.fire('landed'); break;
       case 'enterVan': this.endClimb(true); break;
+      case 'openVan': this.openBay(); break;
       case 'photo': this.photoRequested = true; break;
       default: break;
     }
@@ -295,7 +345,10 @@ class Game {
   update(dt: number): THREE.Camera {
     this.input.update(); this.time += dt;
     const c = this.climber; let cam: THREE.Camera;
-    if (this.mode === 'climb' && !this.paused) {
+    if (this.mode === 'climb' && this.bayField) {
+      if (this.input.pressed.has('menu')) this.closeBay();
+      cam = this.menuCamera(dt);
+    } else if (this.mode === 'climb' && !this.paused) {
       c.night = this.sky.night; c.update(dt, save.invertY, save.sens);
       this.sky.sunElev = this.spec.sunElev + this.spec.sunRate * c.elapsed;
       if (this.input.pressed.has('menu') && c.state !== 'dead') this.pause();
@@ -309,9 +362,7 @@ class Game {
       cam = c.camera;
     } else if (this.mode === 'climb') cam = c.camera;
     else {
-      this.menuT += dt; const a = this.menuT * 0.08 + 0.6; const r = 10.5;
-      this.menuCam.position.set(VAN_POS.x + Math.cos(a) * r, 2.4 + Math.sin(this.menuT * 0.11) * 0.5, VAN_POS.z + Math.sin(a) * r);
-      this.menuCam.lookAt(VAN_POS.x - 3, 1.6, VAN_POS.z - 4); cam = this.menuCam;
+      cam = this.menuCamera(dt);
       this.sky.sunElev = this.spec.sunElev * 0.35; this.sky.sunAzimuth = this.spec.sunAzimuth;
     }
     const camPos = (cam as THREE.PerspectiveCamera).position; const climbing = this.mode === 'climb';
@@ -343,6 +394,7 @@ const game = new Game();
   /** Deterministic probes: no wind, no gusts, no storm. */
   calm: () => { game.weather.setTarget({ cloud: 0.3, rain: 0, wind: 0, storm: 0 }, 1); game.weather.calm(); },
   jobName,
+  bayClick: (id: string | null) => game.menus.bayClick(id), openBay: () => game.openBay(), closeBay: () => game.closeBay(),
   /** Never ask for pointer lock (headless tests). */
   noLock: () => { game.input.lockEnabled = false; },
 };
