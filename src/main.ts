@@ -11,7 +11,7 @@ import { Weather } from './world/weather';
 import { Terrain, TOWN } from './world/terrain';
 import { Tower, type WorkPoint } from './world/tower';
 import { Post } from './world/post';
-import { Birds, makeVan, type Van } from './world/props';
+import { Birds, makeVan, castShadows, type Van } from './world/props';
 import { VanBay } from './world/vanGear';
 import { Climber, type ClimbEvent } from './climb/climber';
 import { TOWERS, towerById } from './game/towers';
@@ -61,12 +61,14 @@ class Game {
     const canvas = document.getElementById('gl') as HTMLCanvasElement; const ui = document.getElementById('ui')!;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.0;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     setLang(save.lang);
     this.input = new Input(canvas); if (this.input.isTouch) ui.classList.add('touch');
     this.quality = resolveQuality(save.quality, this.input.isTouch);
     this.post = new Post(this.renderer, this.scene, this.quality);
     this.sky = new Sky(this.scene); this.weather = new Weather(this.scene, this.sky); this.terrain = new Terrain(this.scene); this.birds = new Birds(this.scene);
-    this.van = makeVan(); this.van.group.position.copy(VAN_POS); this.van.group.rotation.y = VAN_YAW; this.scene.add(this.van.group);
+    this.applyShadows();
+    this.van = makeVan(); castShadows(this.van.group, true); this.van.group.position.copy(VAN_POS); this.van.group.rotation.y = VAN_YAW; this.scene.add(this.van.group);
     this.bay = new VanBay(GEAR.map((g) => g.id)); this.van.group.add(this.bay.group);
     this.bindBay(canvas);
     this.hud = new Hud(ui); this.touch = new Touch(ui, this.input, canvas); this.toasts = new Toasts(ui);
@@ -109,11 +111,17 @@ class Game {
     this.menuCam.aspect = w / h; this.menuCam.updateProjectionMatrix();
     if (this.climber) { this.climber.camera.aspect = w / h; this.climber.camera.updateProjectionMatrix(); }
   }
+  /** Sun shadows from the quality preset; materials recompile when shadows turn on or off. */
+  applyShadows() {
+    const on = this.quality.shadows > 0; const changed = this.renderer.shadowMap.enabled !== on;
+    this.renderer.shadowMap.enabled = on; this.sky.setShadows(this.quality.shadows);
+    if (changed) this.scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true; });
+  }
   applySettings() {
     setLang(save.lang); audio.setEnabled(save.sound); this.hud.relabel(); this.touch.relabel();
     this.touch.setLefty(save.leftHanded); document.getElementById('ui')!.classList.toggle('lefty', save.leftHanded);
     const q = resolveQuality(save.quality, this.input.isTouch);
-    if (q.level !== this.quality.level || q.auto !== this.quality.auto) { this.quality = q; this.scaler = new AutoScaler(); this.post.setQuality(q); this.resize(); }
+    if (q.level !== this.quality.level || q.auto !== this.quality.auto) { this.quality = q; this.scaler = new AutoScaler(); this.post.setQuality(q); this.applyShadows(); this.resize(); }
     if (this.climber) { this.climber.setComfort(save.fov, save.reduceMotion); this.climber.tapGrip = save.tapGrip; }
     if (this.menus.screen !== 'none') this.menus.show(this.menus.screen);
   }
@@ -121,7 +129,7 @@ class Game {
   // ---------- jobs ----------
   loadTower(spec: TowerSpec) {
     if (this.tower) this.scene.remove(this.tower.group); if (this.climber) this.climber.dispose();
-    this.spec = spec; this.tower = new Tower(spec); this.scene.add(this.tower.group);
+    this.spec = spec; this.tower = new Tower(spec); castShadows(this.tower.group, true); this.scene.add(this.tower.group);
     this.climber = new Climber(this.scene, this.tower, this.weather, this.input, VAN_POS, VAN_YAW); this.climber.on((e, d) => this.onClimb(e, d));
     this.climber.groundAt = this.terrain.heightAt; this.climber.treeAt = (x, z) => this.terrain.treeAt(x, z); this.climber.reset();
     this.weather.setScript(spec.weather); this.sky.sunElev = spec.sunElev; this.sky.sunAzimuth = spec.sunAzimuth;
@@ -409,7 +417,8 @@ class Game {
     }
     const camPos = (cam as THREE.PerspectiveCamera).position; const climbing = this.mode === 'climb';
     this.weather.update(dt, camPos, climbing ? c.altitude : 0);
-    this.sky.update(dt, camPos, this.weather.cur.rain); this.tower.update(dt); this.birds.update(dt);
+    if (climbing) this.sky.shadowFocus.copy(c.pos); else this.sky.shadowFocus.set(3.5, 0, 6.5);
+    this.sky.update(dt, camPos, this.weather.cur.rain); this.tower.update(dt, this.weather.cur.rain); this.birds.update(dt);
     if (this.litAnim >= 0) {
       this.litAnim += dt / 9; this.terrain.lit = clamp(this.litAnim, 0, 1); this.terrain.applyLit(this.terrain.lit);
       if (this.litAnim >= 1) { this.litAnim = -1; audio.music(true, 0.5); }

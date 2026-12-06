@@ -29,6 +29,7 @@ export class Tower {
   repaired = false;
   points: WorkPoint[] = [];
   private time = 0;
+  private wet = 0; private wetMats: { m: THREE.MeshStandardMaterial; r: number; c: THREE.Color }[] = [];
 
   constructor(public spec: TowerSpec) {
     const steel = new THREE.MeshStandardMaterial({ map: steelTexture(3), color: 0xb8bcc4, roughness: 0.65, metalness: 0.55 });
@@ -37,6 +38,8 @@ export class Tower {
     const cable = new THREE.MeshStandardMaterial({ color: 0xd8b04a, roughness: 0.5, metalness: 0.7 });
     const grate = gratingTexture(); grate.repeat.set(6, 1);
     const grating = new THREE.MeshStandardMaterial({ map: grate, color: 0xffffff, roughness: 0.9, metalness: 0.3, side: THREE.DoubleSide });
+    // rain darkens the steel and makes it glossy
+    for (const m of [steel, steelDark, rust, cable, grating]) this.wetMats.push({ m, r: m.roughness, c: m.color.clone() });
     const H = spec.height; this.topY = H;
     const hw = (y: number) => this.hw(y);
     const box = new THREE.BoxGeometry(1, 1, 1);
@@ -156,8 +159,10 @@ export class Tower {
   /** 0 idle, rising 0..1 during the warning buzz, 1 while arcing. */
   arcPhase(i: number) { const e = this.electrical[i]; const t = (this.time + e.phase) % ARC_CYCLE; if (t < ARC_ON) return 1; const w = t - (ARC_CYCLE - ARC_WARN); return w > 0 ? Math.min(0.999, w / ARC_WARN) : 0; }
   setRepaired(v = true) { this.repaired = v; }
-  update(dt: number) {
+  update(dt: number, rain = 0) {
     this.time += dt;
+    const w = this.wet; this.wet += (Math.min(1, rain * 1.4) - this.wet) * (1 - Math.exp(-dt / (rain > this.wet ? 6 : 40)));
+    if (Math.abs(this.wet - w) > 1e-4 || this.time === dt) for (const x of this.wetMats) { x.m.roughness = x.r * (1 - this.wet * 0.6); x.m.color.copy(x.c).multiplyScalar(1 - this.wet * 0.25); }
     const blink = this.repaired ? (Math.sin(this.time * 2) > 0 ? 1 : 0.2) : Math.sin(this.time * 1.5) > 0.6 ? 1 : 0;
     (this.beacon.material as THREE.MeshBasicMaterial).color.setRGB(1, 0.15 * blink, 0.1 * blink).multiplyScalar(0.4 + 0.6 * blink); this.beaconLight.intensity = blink * 40;
     (this.statusLamp.material as THREE.MeshBasicMaterial).color.copy(this.repaired ? new THREE.Color(0x30ff60) : new THREE.Color(Math.sin(this.time * 6) > 0 ? 0xff2020 : 0x300000));

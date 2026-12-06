@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math';
 
+const SHADOW_R = 30;
+const UP = new THREE.Vector3(0, 1, 0); const tmpC = new THREE.Vector3(), tmpR = new THREE.Vector3(), tmpU = new THREE.Vector3();
+
 /** Gradient sky dome with sun, haze, stars and overcast/lightning uniforms. Also owns the scene fog. */
 export class Sky {
   mesh: THREE.Mesh;
@@ -11,6 +14,9 @@ export class Sky {
   sunAzimuth = 0.9; sunElev = 0.45; // radians
   overcast = 0; flash = 0; night = 0;
   /** Unit vector toward the sun. */ sunDir = new THREE.Vector3(0, 1, 0);
+  /** Where the sun's shadow is centred (the player, or the van in the menu). */
+  shadowFocus = new THREE.Vector3();
+  private shadowSize = 0;
   constructor(scene: THREE.Scene) {
     this.mat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
@@ -55,12 +61,28 @@ export class Sky {
     this.fog = new THREE.FogExp2(0xa0b0c0, 0.0012); scene.fog = this.fog;
     scene.background = null;
   }
+  /**
+   * Sun shadows over a ~60 m square that follows shadowFocus. size 0 turns them off (low quality).
+   */
+  setShadows(size: number) {
+    this.shadowSize = size; const s = this.sun; s.castShadow = size > 0; if (!size) return;
+    s.shadow.mapSize.set(size, size); s.shadow.map?.dispose(); (s.shadow as { map: THREE.WebGLRenderTarget | null }).map = null;
+    const c = s.shadow.camera; c.left = -SHADOW_R; c.right = SHADOW_R; c.top = SHADOW_R; c.bottom = -SHADOW_R; c.near = 1; c.far = 700; c.updateProjectionMatrix();
+    s.shadow.bias = -0.0003; s.shadow.normalBias = 0.035; s.shadow.radius = 2;
+  }
   update(dt: number, cameraPos: THREE.Vector3, rain: number) {
     this.mesh.position.copy(cameraPos);
     const dir = new THREE.Vector3(Math.cos(this.sunAzimuth) * Math.cos(this.sunElev), Math.sin(this.sunElev), Math.sin(this.sunAzimuth) * Math.cos(this.sunElev));
     this.sunDir.copy(dir); this.mat.uniforms.sunDir.value.copy(dir); this.mat.uniforms.overcast.value = this.overcast; this.mat.uniforms.flash.value = this.flash; this.mat.uniforms.time.value += dt;
     this.night = clamp(-this.sunElev / 0.25, 0, 1); this.mat.uniforms.night.value = this.night;
-    this.sun.position.copy(dir).multiplyScalar(500).add(cameraPos); this.sun.target.position.copy(cameraPos); this.sun.target.updateMatrixWorld();
+    // centre the shadow on the focus, snapped to whole shadow texels so it does not shimmer as the player moves
+    const ctr = tmpC.copy(this.shadowFocus);
+    if (this.shadowSize) {
+      const right = tmpR.crossVectors(UP, dir); if (right.lengthSq() < 1e-6) right.set(1, 0, 0); right.normalize(); const up = tmpU.crossVectors(dir, right);
+      const tex = (2 * SHADOW_R) / this.shadowSize; const u = ctr.dot(right), v = ctr.dot(up);
+      ctr.addScaledVector(right, Math.round(u / tex) * tex - u).addScaledVector(up, Math.round(v / tex) * tex - v);
+    }
+    this.sun.position.copy(dir).multiplyScalar(320).add(ctr); this.sun.target.position.copy(ctr); this.sun.target.updateMatrixWorld();
     const dusk = clamp((0.35 - this.sunElev) / 0.4, 0, 1);
     const sunI = clamp(this.sunElev / 0.15, 0, 1) * (1 - this.overcast * 0.75) * 2.2;
     this.sun.intensity = sunI + this.flash * 3;

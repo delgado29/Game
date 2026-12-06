@@ -63,6 +63,11 @@ export function makeVan(): Van {
   return { group: g, setDoors };
 }
 
+/** Mark every mesh under root as a shadow caster (and receiver unless told otherwise). Basic materials are skipped. */
+export function castShadows(root: THREE.Object3D, receive = true) {
+  root.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; const mat = m.material as THREE.Material; if ((mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) return; m.castShadow = true; m.receiveShadow = receive; });
+}
+
 export interface HandRig {
   group: THREE.Group;
   /** Sleeved forearm, placed separately so it always runs back toward the shoulder. */

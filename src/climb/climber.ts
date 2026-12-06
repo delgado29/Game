@@ -6,7 +6,7 @@ import type { Input } from '../core/input';
 import type { Tower, WorkPoint } from '../world/tower';
 import { RUNG_STEP } from '../world/tower';
 import type { Weather } from '../world/weather';
-import { makeHand, makeClimberFigure, type HandRig } from '../world/props';
+import { makeHand, makeClimberFigure, castShadows, type HandRig } from '../world/props';
 import { t } from '../core/i18n';
 import { B } from '../game/balance';
 import type { Perks } from '../game/gear';
@@ -87,9 +87,11 @@ export class Climber {
     this.hands = [mk(true), mk(false)];
     this.figure = makeClimberFigure(); this.figure.visible = false; scene.add(this.figure);
     this.lanyard = new Lanyard(scene);
+    for (const h of this.hands) castShadows(h.rig.group), castShadows(h.rig.arm);
+    castShadows(this.figure); castShadows(this.lanyard.group, false);
     this.lamp = new THREE.SpotLight(0xfff0d6, 0, 55, 0.55, 0.7, 1.4); this.lamp.position.set(0, 0.12, 0); this.lamp.target.position.set(0, -0.05, -1);
     this.camera.add(this.lamp, this.lamp.target); scene.add(this.camera);
-    this.canopy = new Canopy(scene);
+    this.canopy = new Canopy(scene); castShadows(this.canopy.group, false);
   }
   on(cb: (e: ClimbEvent, data?: unknown) => void) { this.events.push(cb); }
   private emit(e: ClimbEvent, data?: unknown) { for (const cb of this.events) cb(e, data); }

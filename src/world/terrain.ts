@@ -45,7 +45,7 @@ export class Terrain {
       col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.computeVertexNormals();
-    const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 })); ground.receiveShadow = false; this.group.add(ground);
+    const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 })); ground.receiveShadow = true; this.group.add(ground);
     // trees: instanced two-cone pines with a trunk
     const treeGeo = new THREE.ConeGeometry(2.2, 7, 6); treeGeo.translate(0, 5.5, 0);
     const trunkGeo = new THREE.CylinderGeometry(0.25, 0.35, 2.4, 5); trunkGeo.translate(0, 1.2, 0);
